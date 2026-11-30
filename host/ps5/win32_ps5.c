@@ -844,6 +844,38 @@ __attribute__((constructor)) void hos_ps5_clock_init(void) {
     fprintf(stderr, "[ps5] clock: the time stamp counter at %llu Hz\n", (unsigned long long)hz);
 }
 
+/* clock_gettime for the whole title: the monotonic clocks from the time stamp counter, as QueryPerformanceCounter above.
+   The kernel's is a system call here, about 3.4 us each on a PS5 Pro, and the renderer and the driver read the clock
+   per draw and per query: in Kokiri Forest (3,180 draws a frame) the replay thread spent 23% of its time in it, half
+   under std::chrono::steady_clock::now in temporal_note_skinned_draw (four reads a skinned draw, 250 of them a
+   frame) and half under RADV's vkGetQueryPoolResults (os_time_get_absolute_timeout, once a query read). Defined in the
+   executable, it is the one libc++ and the driver, linked in, call. The other clocks, and the first reads before the
+   counter's rate is known, are the kernel's (sceKernelClockGettime, the same function under its other name).
+   HOS_PS5_FAST_CLOCK=0: the kernel's for all, for an A/B. */
+int sceKernelClockGettime(int id, struct timespec *ts);
+static int ps5_fast_clock = 1;
+void hos_ps5_clock_env(void) {
+    const char *e = getenv("HOS_PS5_FAST_CLOCK");
+    if (e && *e == '0') __atomic_store_n(&ps5_fast_clock, 0, __ATOMIC_RELEASE);
+    fprintf(stderr, "[ps5] clock: clock_gettime's monotonic clocks %s (HOS_PS5_FAST_CLOCK)\n",
+            ps5_fast_clock ? "from the time stamp counter" : "from the kernel");
+}
+int clock_gettime(clockid_t id, struct timespec *ts) {
+    const uint64_t mult = __atomic_load_n(&hos_ps5_tsc_mult, __ATOMIC_ACQUIRE);
+    if (mult && ts && (id == CLOCK_MONOTONIC || id == CLOCK_MONOTONIC_PRECISE || id == CLOCK_MONOTONIC_FAST) &&
+        __atomic_load_n(&ps5_fast_clock, __ATOMIC_RELAXED)) {
+        const int64_t ns = hos_ps5_ns0 + (int64_t)(((unsigned __int128)(__builtin_ia32_rdtsc() - hos_ps5_tsc0) * mult) >> 32);
+        ts->tv_sec = ns / 1000000000LL;
+        ts->tv_nsec = ns % 1000000000LL;
+        return 0;
+    }
+    if (sceKernelClockGettime((int)id, ts) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
 /* The game's package on the console: HOS_PS5_NUP, else Longshot's own folder (/data/longshot/oot.nup: a player with no
    emulator installed has nowhere else to put it, and the player's longshot_env.txt takes no paths), else the copy an
    emulator there already keeps, so one 25 GB file serves both: EglantinePS5's folder (under the name its dump has),

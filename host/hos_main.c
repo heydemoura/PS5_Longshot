@@ -1552,6 +1552,8 @@ int main(int argc, char **argv) {
     void hos_ps5_cpu_topology(void);
     hos_ps5_cpu_topology();
     hos_ps5_timing_probe();   /* (HOS_PS5_TIMING=1) */
+    void hos_ps5_clock_env(void);
+    hos_ps5_clock_env();   /* (HOS_PS5_FAST_CLOCK=0: clock_gettime from the kernel) */
     void hos_ps5_sample_start(void);
     hos_ps5_sample_start();   /* (HOS_PS5_SAMPLE=<start>,<seconds>) */
     void hos_ps5_cpu_meter(void);
