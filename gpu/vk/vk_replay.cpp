@@ -5549,6 +5549,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         // before it submits its next frame, and the interpolation's GPU work (~1 ms) held it back. The display
         // thread's present follows it on the one queue. RX_VK_SHOT_MADE shots need it in this recording.)
         static const bool fg_inline = env_on("RX_VK_SHOT_MADE");
+        framegen_memory_tick();   // (PS5: by the memory left, and off's images let go; here and not in framegen_on, which the display thread asks)
         const bool preview = trial.native_generation &&
                              trial.native_generation != output_kept_generation.load(std::memory_order_acquire);
         const bool fg_after = !preview && framegen_on() && tex && !fg_inline;

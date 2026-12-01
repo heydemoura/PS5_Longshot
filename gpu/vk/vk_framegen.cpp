@@ -1575,18 +1575,30 @@ static void release_when_off() {
 }
 #endif
 
-bool framegen_on() {
+static bool framegen_asked() {
     static const int allow = !getenv("RX_VK_FRAMEGEN") || atoi(getenv("RX_VK_FRAMEGEN")) != 0;
     // (longshot: off while NVIDIA Streamline makes DLSS FG's frames, vk_dlssg.cpp)
-    const bool wanted = framegen_wanted(opts.framegen, allow) && !dev.offscreen && !fg.failed && !dlssg_active();
+    return framegen_wanted(opts.framegen, allow) && !dev.offscreen && !fg.failed && !dlssg_active();
+}
+
+// (asked by the display thread too, present_image's frame slots: it reads, and nothing in it waits. On the console the step
+// by the memory left and the images let go are framegen_memory_tick's, which waits for that thread. Both were in here: with
+// the Frame generation row turned to Off in play, the display thread, asking, waited in release_when_off for its own sets
+// to be free, the presenting thread waited beside it, and the picture stopped for good (a PS5 Pro, 2026-12-01; the order is
+// JorgeHSantana's, from his tree))
+bool framegen_on() {
 #ifdef __PROSPERO__
-    if (wanted) memory_level_tick();
-    if (!wanted || memory_level.load(std::memory_order_relaxed) >= 2) {
-        if (fg.init) release_when_off();
-        return false;
-    }
+    if (memory_level.load(std::memory_order_relaxed) >= 2) return false;
 #endif
-    return wanted;
+    return framegen_asked();
+}
+
+void framegen_memory_tick() {
+#ifdef __PROSPERO__
+    const bool asked = framegen_asked();
+    if (asked) memory_level_tick();
+    if ((!asked || memory_level.load(std::memory_order_relaxed) >= 2) && fg.init) release_when_off();
+#endif
 }
 
 int framegen_memory_level() { return memory_level.load(std::memory_order_relaxed); }
