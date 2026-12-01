@@ -209,7 +209,7 @@ network. The title on the console does not look for updates.
 
 ### If something goes wrong
 
-- **The build stops in "Translating it to C" or "Compiling for the console" with no clear error:** it ran out of
+- **The build stops in "Translating the game's code" or "Compiling for the console" with no clear error:** it ran out of
   memory. Close other programs and set **Memory to use** lower (2 GB is the least), then Build again: it goes on from
   where it stopped.
 - **"the game file gave no program":** the file is not the supported game and version, or is not a `.nup`.

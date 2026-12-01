@@ -69,7 +69,7 @@ Measured on Zelda's real game (`.nup`), the PSS of the builder and every process
 
 | | v0.1.4 (Automatic) | now, Automatic | now, within 3 GB | now, within 2 GB |
 |---|---|---|---|---|
-| Translating it to C | 11.7 GB (7 workers; 5.05 GB with one) | 6.4 GB (9 workers, as the free memory allowed), 4 min | 1.83 GB, 9.5 min (one process) | 1.82 GB (one process) |
+| Translating the game's code | 11.7 GB (7 workers; 5.05 GB with one) | 6.4 GB (9 workers, as the free memory allowed), 4 min | 1.83 GB, 9.5 min (one process) | 1.82 GB (one process) |
 | Compiling for the console | 16.5 GB, then a compiler killed for want of memory | 16.7 GB of the ~19 GB free, 16 min, none killed | 2.43 GB, 69 min (2 at once, parts of ~1.3 GB) | 1.94 GB, 121 min (1 at once, parts of ~0.9 GB) |
 | Linking, making the title folder (~1 minute) | 2.1-2.3 GB, then 3.0 GB for ~30 s | the same | the same | the same |
 | Listing the game's shaders | 1.1-1.3 GB | the same | the same | the same |

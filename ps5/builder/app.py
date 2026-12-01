@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPELINE = os.environ.get("LONGSHOT_PS5_PIPELINE", os.path.join(HERE, "pipeline.py"))
-STEPS = ["Reading the game's program", "Translating it to C", "Compiling for the console", "Linking", "Making the title folder",
+STEPS = ["Reading the game's program", "Translating the game's code", "Compiling for the console", "Linking", "Making the title folder",
          "Listing the game's shaders"]
 ABOUT = {
     1: "A few seconds.",
@@ -224,7 +224,7 @@ class Window(QWidget):
         self.open.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.built)))
         self.open.setEnabled(False)
         self.details = QCheckBox("Show details")
-        self.details.toggled.connect(lambda on: self.log.setVisible(on))
+        self.details.toggled.connect(self.show_details)
         buttons = QHBoxLayout()
         buttons.addWidget(self.details)
         buttons.addStretch(1)
@@ -238,7 +238,7 @@ class Window(QWidget):
         mono.setStyleHint(QFont.StyleHint.Monospace)
         self.log.setFont(mono)
         self.log.setVisible(False)
-        self.log.setMinimumHeight(180)
+        self.log.setMinimumHeight(120)
 
         # ---- the console ----
         line = QFrame()
@@ -313,6 +313,23 @@ class Window(QWidget):
         for w in (self.game, self.out, self.jobs, self.memory, self.model):
             w.setEnabled(not on)
         self.go.setText("Stop" if on else "Build")
+
+    def show_details(self, on):
+        """The details shown or hidden, and the window's height with them: as tall as its rows ask and no taller than the
+        screen, and back to what it was without them. Left alone, a window grown for the details kept that height when they
+        were hidden again, and on a small screen (1280x800) its last row, Send to PS5, was under the taskbar."""
+        self.log.setVisible(on)
+        if self.isMaximized() or self.isFullScreen():
+            return
+        self.layout().activate()
+        screen = self.screen().availableGeometry() if self.screen() else None
+        frame = self.frameGeometry().height() - self.height()   # (the title bar and the borders)
+        want = self.sizeHint().height() + (160 if on else 0)    # (room to read the details in, where the screen has it)
+        if screen:
+            want = min(want, screen.height() - frame)
+        self.resize(self.width(), max(want, self.minimumSizeHint().height()))
+        if screen and self.frameGeometry().bottom() > screen.bottom():
+            self.move(self.x(), max(screen.top(), screen.bottom() - self.frameGeometry().height() + 1))
 
     def start_or_stop(self):
         if self.proc:
