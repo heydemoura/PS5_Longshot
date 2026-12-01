@@ -22,11 +22,11 @@ const char* threaded_env() {
 /// threaded::kAutoCores (4 cores) and kAutoRecorderOnlyCores (6 cores without mirrors): tests/test_threaded_rendering.py holds
 /// the text to them)
 const char* hn_threaded(int v, int variant) {
-#ifdef __PROSPERO__   // (the console: On is the recorder thread alone, Auto is Off: menu_threaded_rendering)
+#ifdef __PROSPERO__   // (the console: Auto and On are the recorder thread alone: vk_menu.cpp threaded_choice)
     static const char* const t[] = {
-        "The same as Off on the console.",
+        "The same as On on the console.",
         "The game's drawing commands go to the GPU's driver from a thread of their own, beside the game's: less of the "
-        "game's thread is spent on them. Still being tested on the console.",
+        "game's thread is spent on them.",
         "The picture is drawn on the game's own thread, as before."};
 #else
     static const char* const t[] = {

@@ -157,18 +157,25 @@ in `gpu/vk/lsfg`. Each folder's `PROVENANCE.md` has the revisions and what was c
 
 ## Threaded rendering
 
-On the console the Threaded rendering row's On is the recorder thread alone (`RX_VK_RECORDER=thread`): the replay's
+On the console the Threaded rendering row's Auto (the default) and On are the recorder thread alone (`RX_VK_RECORDER=thread`): the replay's
 commands go to the driver from a thread of their own, while the replay itself stays on the game's thread. The row never
 starts the render thread there (`RX_VK_ASYNC=1` still does, for testing): the buffer pools have no mirrors on the
-console, so a replay behind the game reads memory the game has moved on from, and with it a base PS5 hung. Auto is Off.
+console, so a replay behind the game reads memory the game has moved on from, and with it a base PS5 hung. Off is the replay's commands on the game's
+thread, as before; a run Auto holds unsafe (`RX_VK_CAPTURE=0`, `RX_VK_LOW_SPEC`, a dump, a benchmark) is Off too.
 A change applies after a restart. `RX_VK_DESC_POOL_DIV` stays at the console's 8 and `RX_VK_RECORDER_OWN` stays off.
 
 Measured on the PS5 Pro (Kokiri Forest after loading the save, 1080p, MihawkGen 2x, two runs each, alternated, the
 recorder thread with `RX_VK_RECORDER_OWN=1` and `RX_VK_DESC_POOL_DIV=4`, as #40's report): the game at 34.7 to 35.1 fps
 either way; the replay's time a frame 22.6 and 23.4 ms without, 19.7 and 20.2 with; about 0.7 of a core more and about
 140 MiB less free memory (the most of that the descriptor pools' 4, not taken here); no faults or late frames. On a base
-PS5, #40 reports 21 to 22 fps going to 25 to 28 with those settings at 1920x1080 and 120 Hz. Not yet measured: the
-recorder thread alone with the console's defaults, and a base PS5 with this build.
+PS5, #40 reports 21 to 22 fps going to 25 to 28 with those settings at 1920x1080 and 120 Hz.
+
+The recorder thread alone with the console's defaults, which is what Auto runs (PS5 Pro, Kokiri Forest after loading
+the save, standing still, 1080p, frame generation off so the game is not capped, two runs each, alternated, 150 s):
+the game at 30.0 and 30.8 fps without it, 32.9 and 32.9 with it; the replay's time a frame 28.5 and 27.6 ms against
+25.1 and 25.1; the least free memory 3,834 and 3,734 MiB against 3,809 and 3,795; no faults. The recorder ran about
+16,200 packets a frame and was busy about 4.2 ms of each. Not yet measured: a base PS5 with this build, Hyrule Castle
+Town, and a session longer than 160 s.
 
 ## Open questions
 

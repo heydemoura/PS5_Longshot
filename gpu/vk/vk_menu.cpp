@@ -4540,13 +4540,16 @@ static const threaded::Choice& threaded_choice() {
                              getenv("RX_VK_BENCH") ? "RX_VK_BENCH" : nullptr;
         threaded::Choice c = threaded::choose(opts.threaded_rendering, cores, unsafe != nullptr);
 #ifdef __PROSPERO__
-        // (PS5, the port's #44 on this tree's two halves: Auto is Off, and On is the player's choice and the recorder thread
-        // alone. The render thread is never the row's there: the buffer pools have no mirrors, so a replay behind the game
-        // reads memory the game has moved on from, and with it a base PS5 hung. The recorder thread took ~3 ms of the
-        // replay's ~23 a frame in Kokiri Forest on the Pro for ~0.7 of a core, the same frame rate there)
-        if (threaded::auto_picked(c) || c.why == threaded::Why::AutoFewCores) {
-            c = threaded::Choice{false, false, threaded::Why::AutoUnsafe};
-            unsafe = "the console: On is the recorder thread alone, still being tested";
+        // (PS5, the port's #44 on this tree's two halves: Auto and On are the recorder thread alone. The render thread is
+        // never the row's there: the buffer pools have no mirrors, so a replay behind the game reads memory the game has
+        // moved on from, and with it a base PS5 hung. Auto was Off until the recorder thread was measured with the
+        // console's own defaults: on the Pro in Kokiri Forest, uncapped, the replay 28.5 and 27.6 ms a frame without it,
+        // 25.1 and 25.1 with it (30.0 and 30.8 fps against 32.9 and 32.9), the same free memory. A run Auto holds unsafe
+        // (RX_VK_CAPTURE=0, RX_VK_LOW_SPEC, a dump, a benchmark) stays off, and Off is Off)
+        if (threaded::auto_picked(c) || c.why == threaded::Why::AutoFewCores || c.why == threaded::Why::AutoGate) {
+            c = threaded::Choice{false, true, threaded::Why::AutoRecorderOnly};
+            logf("vk: Threaded rendering: Auto: the recorder thread only (the console has no render thread)");
+            return c;
         }
         if (c.why == threaded::Why::On) {
             c.render_thread = false;
