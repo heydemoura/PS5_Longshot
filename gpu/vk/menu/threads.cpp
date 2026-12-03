@@ -22,9 +22,9 @@ const char* threaded_env() {
 /// threaded::kAutoCores (4 cores) and kAutoRecorderOnlyCores (6 cores without mirrors): tests/test_threaded_rendering.py holds
 /// the text to them)
 const char* hn_threaded(int v, int variant) {
-#ifdef __PROSPERO__   // (the console: Auto and On are the recorder thread alone: vk_menu.cpp threaded_choice)
+#ifdef __PROSPERO__   // (the console: On a PS5 Pro, Auto and On add the render thread (vk_menu.cpp threaded_choice); on a base PS5 or an unknown model it is the recorder thread alone)
     static const char* const t[] = {
-        "The same as On on the console.",
+        "The same as On on the console: the render thread too on a PS5 Pro.",
         "The game's drawing commands go to the GPU's driver from a thread of their own, beside the game's: less of the "
         "game's thread is spent on them.",
         "The picture is drawn on the game's own thread, as before."};

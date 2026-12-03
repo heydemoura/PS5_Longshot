@@ -158,12 +158,28 @@ in `gpu/vk/lsfg`. Each folder's `PROVENANCE.md` has the revisions and what was c
 
 ## Threaded rendering
 
-On the console the Threaded rendering row's Auto (the default) and On are the recorder thread alone (`RX_VK_RECORDER=thread`): the replay's
-commands go to the driver from a thread of their own, while the replay itself stays on the game's thread. The row never
-starts the render thread there (`RX_VK_ASYNC=1` still does, for testing): the buffer pools have no mirrors on the
-console, so a replay behind the game reads memory the game has moved on from, and with it a base PS5 hung. Off is the replay's commands on the game's
-thread, as before; a run Auto holds unsafe (`RX_VK_CAPTURE=0`, `RX_VK_LOW_SPEC`, a dump, a benchmark) is Off too.
-A change applies after a restart. `RX_VK_DESC_POOL_DIV` stays at the console's 8 and `RX_VK_RECORDER_OWN` stays off.
+On the console the Threaded rendering row follows the console's kind, which it reads once through the Neo mode calls a
+title may make (`sceKernelHasNeoMode`, `sceKernelIsNeoMode`: `host/ps5/platform.c` `platform_is_pro`, given to the
+renderer as `MkwVkHost.console_pro`; `sceKernelGetHwModelName` names the model but is `libkernel_sys`'s, which a title
+does not load).
+
+- **A PS5 Pro:** Auto (the default) and On are the render thread **and** the recorder thread (`RX_VK_RECORDER=thread`): the
+  replay runs a frame ahead on a thread of its own while the game builds the next, and a recorder thread makes the driver's
+  calls. The render thread reads the buffer pools from behind the game, which have no mirrors on the console; the Pro keeps
+  those reads right, and it is where the thread was measured (39.8 fps without it, 45.9 with it, in Kokiri Forest, below).
+- **A base PS5, or one whose model did not read:** Auto and On are the recorder thread alone: the render thread is left
+  off, because it was what hung a base PS5 in #40's tests. Off is the replay's commands on the game's thread, as before.
+
+A run Auto holds unsafe (`RX_VK_CAPTURE=0`, `RX_VK_LOW_SPEC`, a dump, a benchmark) keeps the render thread off on both
+consoles: there is no capture behind a replay. `RX_VK_ASYNC` still forces the render thread on or off for a test, over the
+row. A change applies after a restart. `RX_VK_DESC_POOL_DIV` stays at the console's 8 and `RX_VK_RECORDER_OWN` stays off.
+
+Measured on the PS5 Pro with this split (Kokiri Forest after loading the save, standing still, 1080p, frame generation off
+so the game is not capped, 100 s to 200 s runs): the game at **39.8 fps** with the recorder thread alone (the replay 19.7 ms
+a frame; the GPU 8.9 ms) and **45.9 to 46.5 fps** with the render thread and the recorder thread (the replay 21.4 ms a
+frame; the GPU 8.9 ms); the frame waits on the CPU either way. Present intervals tightened with it: the 22-30 ms bucket fell
+from ~196 of every 200 presents to ~90, the 17.8-22 ms bucket rising from 0 to ~135. No fault in either, and 200 s at
+46 fps with no fault. `docs/tested/2026-12-03-ps5-pro-render-thread.md` has both runs.
 
 Measured on the PS5 Pro (Kokiri Forest after loading the save, 1080p, MihawkGen 2x, two runs each, alternated, the
 recorder thread with `RX_VK_RECORDER_OWN=1` and `RX_VK_DESC_POOL_DIV=4`, as #40's report): the game at 34.7 to 35.1 fps

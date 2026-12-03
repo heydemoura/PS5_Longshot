@@ -18,6 +18,9 @@
 #include "../gpu/vk/compat/longshot_env.h"   /* (env_value_off: the switches' one rule) */
 #include "audio_output_devices.h"
 #include "../game/game.h"   /* (the game's hooks this file calls) */
+#ifdef __PROSPERO__
+#include "ps5/platform.h"   /* (platform_is_pro: the console's kind, the render thread's Auto) */
+#endif
 int hos_monitor_count(void);
 int hos_monitor_info(int index, MkwVkMonitor *out);
 void hos_monitor_select(const char *id);
@@ -373,6 +376,15 @@ int hos_mouse_pointer(MkwVkPointer *out);   /* display.c, posix/display_sdl.c */
 int hos_sdl_gyro_status(void);   /* pad_sdl.c */
 static uint8_t *host_romfs_read(const char *rel, size_t *n, size_t limit) { return hos_romfs_read(rel, n, limit); }
 static void host_romfs_free(void *p) { free(p); }
+/* (version 49, longshot) the console's kind, for the render thread's Auto (vk_menu.cpp threaded_choice): the Pro's models
+   are CFI-7xxx; a base PS5's CFI-1xxx and CFI-2xxx; -1 off the console or when the model could not be read */
+static int host_console_pro(void) {
+#ifdef __PROSPERO__
+    return platform_is_pro();
+#else
+    return -1;
+#endif
+}
 const char *hos_options_file(void);   /* options_path.c */
 
 #ifdef _WIN32
@@ -523,6 +535,7 @@ static const MkwVkHost vk_host = {
 #endif
     host_romfs_read, host_romfs_free,   /* (version 46, longshot: the RomFS through host/romfs.h; 47: its only way) */
     game_menu_rows,   /* (version 48, longshot: the game's Insert menu rows, game/menu/) */
+    host_console_pro,   /* (version 49, longshot: the console's kind, for the render thread's Auto) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

@@ -10,6 +10,7 @@
  */
 #include "platform.h"
 
+
 #include <ps5platform/klog.h>
 
 #include <pthread.h>
@@ -48,6 +49,8 @@ int sceAudioOutOpen(int32_t user, int32_t type, int32_t index, uint32_t grain, u
 int sceAudioOutOutput(int32_t port, const void *samples);
 int sceAudioOutClose(int32_t port);
 int sceKernelUsleep(uint32_t microseconds);
+int sceKernelHasNeoMode(void);   /* (1: the console can run Neo mode, as the Pro does; 0: a base PS5) */
+int sceKernelIsNeoMode(void);    /* (1: it runs Neo mode now) */
 
 void
 platform_init(const char *title_name)
@@ -58,6 +61,23 @@ platform_init(const char *title_name)
    say("starts (standard error to klog: %s)", captured == 0 ? "yes" : "no");
    /* The shell's splash covers the title's frames until it is dismissed. */
    say("splash dismissed: %d", sceSystemServiceHideSplashScreen());
+   const int pro = platform_is_pro();
+   say("console: %s", pro == 1 ? "a PS5 Pro" : pro == 0 ? "a base PS5" : "its kind not read");
+}
+
+/* 1 on a PS5 Pro, 0 on a base PS5, -1 when the console does not say, read once. sceKernelHasNeoMode and
+ * sceKernelIsNeoMode are libkernel's: the ones a title may call. The model-name call the SDK's samples/hwinfo uses is the
+ * owner of a library a title loads none of, so it is a null import at run time: it is not used. Neo mode is the Pro's:
+ * the base console answers 0 to both, the Pro 1 to both. */
+int
+platform_is_pro(void)
+{
+   static int pro = -2;
+   if (pro == -2) {
+      const int has = sceKernelHasNeoMode(), neo = sceKernelIsNeoMode();
+      pro = has < 0 || neo < 0 ? -1 : neo ? 1 : 0;
+   }
+   return pro;
 }
 
 void

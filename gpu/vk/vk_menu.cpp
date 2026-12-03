@@ -4540,22 +4540,25 @@ static const threaded::Choice& threaded_choice() {
                              getenv("RX_VK_BENCH") ? "RX_VK_BENCH" : nullptr;
         threaded::Choice c = threaded::choose(opts.threaded_rendering, cores, unsafe != nullptr);
 #ifdef __PROSPERO__
-        // (PS5, the port's #44 on this tree's two halves: Auto and On are the recorder thread alone. The render thread is
-        // never the row's there: the buffer pools have no mirrors, so a replay behind the game reads memory the game has
-        // moved on from, and with it a base PS5 hung. Auto was Off until the recorder thread was measured with the
-        // console's own defaults: on the Pro in Kokiri Forest, uncapped, the replay 28.5 and 27.6 ms a frame without it,
-        // 25.1 and 25.1 with it (30.0 and 30.8 fps against 32.9 and 32.9), the same free memory. A run Auto holds unsafe
-        // (RX_VK_CAPTURE=0, RX_VK_LOW_SPEC, a dump, a benchmark) stays off, and Off is Off)
-        if (threaded::auto_picked(c) || c.why == threaded::Why::AutoFewCores || c.why == threaded::Why::AutoGate) {
-            c = threaded::Choice{false, true, threaded::Why::AutoRecorderOnly};
-            logf("vk: Threaded rendering: Auto: the recorder thread only (the console has no render thread)");
+        // (PS5, the port's #44 split by the console's kind. The render thread reads the buffer pools from behind the game, which
+        // have no mirrors there: a base PS5 hung doing it. A PS5 Pro keeps those reads right, and it is the console the thread a
+        // frame ahead was measured on: Kokiri Forest, uncapped, 39.8 fps without it and 45.9 with it (the replay 19.7 and 21.4 ms
+        // a frame; the GPU 8.9 ms, the frame waits on the CPU either way), 200 s both, no fault. So on the Pro, Auto and On start
+        // the render thread and the recorder thread; on a base PS5 (or one whose model did not read) they are the recorder thread
+        // alone, #44's measurement there (30.0 and 30.8 fps without, 32.9 and 32.9 with). A run Auto holds unsafe (RX_VK_CAPTURE=0,
+        // RX_VK_LOW_SPEC, a dump, a benchmark) keeps the render thread off on both: there is no capture behind the replay)
+        const int pro = host->console_pro ? host->console_pro() : -1;
+        const char* kind = pro == 1 ? "a PS5 Pro" : pro == 0 ? "a base PS5" : "its model unknown";
+        // (the row's answer alone: the engine switch is read over it by its own reader, render_thread_mode)
+        if (c.why == threaded::Why::Off) {
+            logf("vk: Threaded rendering: Off (the console: %s)", kind);
             return c;
         }
-        if (c.why == threaded::Why::On) {
-            c.render_thread = false;
-            logf("vk: Threaded rendering: On (the recorder thread; the console has no render thread)");
-            return c;
-        }
+        const bool both = pro == 1 && unsafe == nullptr;
+        c = threaded::Choice{both, true, c.why == threaded::Why::On ? threaded::Why::On : threaded::Why::AutoRecorderOnly};
+        logf("vk: Threaded rendering: %s (the console: %s%s)", both ? "On (the render thread and the recorder thread)" :
+             "the recorder thread only", kind, both ? "" : unsafe ? ", the render thread unsafe here" : ", no render thread");
+        return c;
 #endif
         if (threaded::auto_picked(c) && !pools_mirrored()) {
             c = threaded::without_mirrors(c, cores);
