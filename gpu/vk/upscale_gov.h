@@ -163,26 +163,27 @@ inline Gov step(Gov g, int rungs, const In& in) {
     return g;
 }
 
-/// The Upscaler row's next value with Auto as one more stop, between the last engine and the first (upscaler_rows.h
-/// step_engine wraps there). *auto_on: whether Auto is chosen, in and out. Leaving Auto: Right the first engine, Left the last
+/// The console's Upscaler row: Auto, FSR 4 (where it runs), FSR 3.1 (where it runs) and Off, in that order, wrapping. Not
+/// the game's own network (it does not translate on the console, where its input was stretched as Off's is) nor the PC's
+/// engines. *auto_on: whether Auto is chosen, in and out. Returns the engine for opts.dlss: under Auto the best that runs
+/// here (the governor moves it from there: menu_upscale_gov_tick). A
+/// value from another build's file (the game's own, say) steps to Auto with Right and to Off with Left
 inline int step_engine_auto(int upscaler, int* auto_on, int dir, unsigned available) {
-    constexpr int kEngines[] = {ur::GAME, ur::DLSS, ur::FSR3, ur::FSR4, ur::XESS, ur::OFF};   // (step_engine's order)
-    constexpr int n = sizeof kEngines / sizeof kEngines[0];
-    const auto at = [&](int u) {
-        for (int i = 0; i < n; i++)
-            if (kEngines[i] == ur::engine(u)) return i;
-        return 0;
-    };
-    if (*auto_on) {
-        *auto_on = 0;
-        // (from before the first, or after the last: step_engine from the other end)
-        return ur::step_engine(dir > 0 ? ur::OFF : ur::GAME, dir, available);
-    }
-    const int next = ur::step_engine(upscaler, dir, available);
-    const bool wrapped = dir > 0 ? at(next) <= at(upscaler) : at(next) >= at(upscaler);
-    if (!wrapped) return next;
-    *auto_on = 1;
-    return upscaler;   // (the governor picks from here: menu_upscale_gov_tick)
+    constexpr int kAuto = -1;
+    int stops[4], n = 0;
+    stops[n++] = kAuto;
+    if (available & ur::bit(ur::FSR4)) stops[n++] = ur::FSR4;
+    if (available & ur::bit(ur::FSR3)) stops[n++] = ur::FSR3;
+    stops[n++] = ur::OFF;
+    const int e = ur::engine(upscaler);
+    int at = -1;
+    for (int i = 0; i < n; i++)
+        if (*auto_on ? stops[i] == kAuto : stops[i] == e) at = i;
+    const int to = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + (dir > 0 ? 1 : n - 1)) % n;
+    *auto_on = stops[to] == kAuto;
+    // (Auto starts from the best that runs here, whatever the row was at: stepped to from Off it kept Off and read
+    // "Auto: Off", the plain stretch until the frame rate was high enough to leave it. Off when neither FSR runs)
+    return stops[to] != kAuto ? stops[to] : stops[1];
 }
 
 } // namespace mkwvk::upscale_gov

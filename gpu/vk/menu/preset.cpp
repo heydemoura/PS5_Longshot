@@ -88,8 +88,8 @@ void apply_auto() {
 namespace {
 const char* tx_preset(int v) {
     static const char* t[] = {"Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)",
-                              "Auto (this PC)"};
-    return t[std::min(std::max(v, 0), 6)];
+                              "Auto (this PC)", "PS5", "PS5 Pro"};
+    return t[std::min(std::max(v, 0), 8)];
 }
 MODULE_HINTS(hn_preset, 0, "Each row as you set it. Changing most rows yourself comes back to Custom.",
              "Resolution 50% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
@@ -98,7 +98,11 @@ MODULE_HINTS(hn_preset, 0, "Each row as you set it. Changing most rows yourself 
              "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 40%.",
              "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 50%.",
              "Chosen for this PC from its graphics card, video memory and screen, and chosen again when they change. The log's "
-             "\"Auto (this PC)\" line says why.")
+             "\"Auto (this PC)\" line says why.",
+             "For a PS5 or PS5 Slim: 1280x720 with the handheld profile, Upscaler Auto, Dynamic resolution on, Sharpness 100%, "
+             "frame generation 2x, grass at 4x. The output's size and the profile apply after a restart.",
+             "For a PS5 Pro: 3200x1800 docked, FSR 3.1, Dynamic resolution on, Sharpness 70%, frame generation 2x. The output's "
+             "size and the profile apply after a restart.")
 } // namespace
 
 MENU_MODULE(preset) {

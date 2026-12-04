@@ -159,14 +159,24 @@ int main() {
     CHECK("nor did the engine: back to where it was, and no step down for a while", s2.rung == 0 && s2.back == -1 &&
           s2.blocked == kBlocked);
 
-    // the Upscaler row with Auto as a stop
-    int a = 0;
-    CHECK("Right from the game's own: FSR 3.1", step_engine_auto(ur::GAME, &a, 1, all) == ur::FSR3 && !a);
-    CHECK("Right from Off, the last: Auto, the value kept", step_engine_auto(ur::OFF, &a, 1, all) == ur::OFF && a == 1);
-    CHECK("Right from Auto: the first engine", step_engine_auto(ur::OFF, &a, 1, all) == ur::GAME && !a);
-    CHECK("Left from the game's own: Auto", step_engine_auto(ur::GAME, &a, -1, all) == ur::GAME && a == 1);
-    CHECK("Left from Auto: the last engine", step_engine_auto(ur::FSR4, &a, -1, all) == ur::OFF && !a);
-    CHECK("Left from FSR 4: FSR 3.1", step_engine_auto(ur::FSR4, &a, -1, all) == ur::FSR3 && !a);
+    // the console's Upscaler row: Auto, FSR 4, FSR 3.1, Off
+    int a = 1;
+    CHECK("Right from Auto: FSR 4", step_engine_auto(ur::FSR4, &a, 1, all) == ur::FSR4 && !a);
+    CHECK("Right from FSR 4: FSR 3.1", step_engine_auto(ur::FSR4, &a, 1, all) == ur::FSR3 && !a);
+    CHECK("Right from FSR 3.1: Off", step_engine_auto(ur::FSR3, &a, 1, all) == ur::OFF && !a);
+    CHECK("Right from Off: Auto, at the best that runs, not at Off", step_engine_auto(ur::OFF, &a, 1, all) == ur::FSR4 && a == 1);
+    CHECK("Left from Auto: Off", step_engine_auto(ur::FSR3, &a, -1, all) == ur::OFF && !a);
+    CHECK("Left from FSR 4: Auto", step_engine_auto(ur::FSR4, &a, -1, all) == ur::FSR4 && a == 1);
+    a = 0;
+    CHECK("the game's own, from another build's file: Right is Auto, at the best that runs", step_engine_auto(ur::GAME, &a, 1, all) == ur::FSR4 && a == 1);
+    a = 0;
+    CHECK("and Left is Off", step_engine_auto(ur::GAME, &a, -1, all) == ur::OFF && !a);
+    a = 1;
+    CHECK("no FSR 4 here: Right from Auto is FSR 3.1", step_engine_auto(ur::FSR3, &a, 1, no4) == ur::FSR3 && !a);
+    a = 0;
+    CHECK("and Auto from Off there starts at FSR 3.1", step_engine_auto(ur::OFF, &a, 1, no4) == ur::FSR3 && a == 1);
+    a = 0;
+    CHECK("FSR 4's native AA counts as FSR 4", step_engine_auto(ur::FSR4_AA, &a, 1, all) == ur::FSR3 && !a);
     if (!fails) std::puts("upscale governor: ok");
     return fails ? 1 : 0;
 }
