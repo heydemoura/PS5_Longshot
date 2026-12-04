@@ -7,6 +7,12 @@ replay behind the game reads memory the game has moved on from). The console's k
 and `sceKernelIsNeoMode` (`host/ps5/platform.c`), the Neo mode calls a title may make; the model-name call is
 `libkernel_sys`'s, which a title does not load.
 
-Runs: `work/runs/baseline1.*` (recorder thread alone, 39.8 fps) and `work/runs/async2.*`, `work/runs/proauto1.*` (render
-thread and recorder thread, 45.9 and 46.3 fps). Not measured: a base PS5 with this build (the console here is a Pro), and
-Hyrule Castle Town.
+The renderer at `-O3` (the Vulkan back end, `ps5/build.py`), which is the frame's bound once the render thread runs (Kokiri
+Forest: 20.2 ms of replay against 8.9 ms of GPU): **47.2 to 47.4 fps** (two 150 s runs), the replay 20.2 ms a frame, the
+draw phase 14.2 ms, descriptors 5.1 ms. `-O3` on the host and the hot lifted units as well added nothing (47.0 to 47.3
+fps): only the renderer's is taken.
+
+Runs: `work/runs/baseline1.*` (recorder thread alone, 39.8 fps), `work/runs/async2.*` and `work/runs/proauto1.*` (render
+thread and recorder thread, 45.9 and 46.3 fps), `work/runs/o3run.*`, `work/runs/o3run2.*`, `work/runs/o3final.*` (with the
+renderer at -O3, 47.3 and 47.4 fps). Not measured: a base PS5 with this build (the console here is a Pro), and Hyrule
+Castle Town.

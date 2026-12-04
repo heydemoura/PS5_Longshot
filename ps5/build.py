@@ -214,7 +214,7 @@ def jobs_for(gen_dir):
     vfl = COMMON + [MKDIR, "-I" + POSIX, "-D_GNU_SOURCE", "-include", os.path.join(PS5, "win32_ps5.h"),
                     "-include", "algorithm", "-include", "cstdio", "-include", "cstdlib", "-include", "cstring",
                     "-include", "functional", "-include", "string", "-include", "vector",
-                    "-std=c++20", "-O2", "-DNDEBUG", "-fexceptions", "-fcxx-exceptions", "-DVK_NO_PROTOTYPES",
+                    "-std=c++20", "-O3", "-DNDEBUG", "-fexceptions", "-fcxx-exceptions", "-DVK_NO_PROTOTYPES",
                     "-DMKWVK_BUILDING", "-DLONGSHOT_RELEASE", "-DMKWVK_INCLUDES=2",
                     "-I" + os.path.join(VK, "compat"), "-I" + os.path.join(ROOT, "gpu", "compat"), "-I" + os.path.join(VK, "eden"),
                     "-I" + os.path.join(ROOT, "gpu", "third_party", "suyu"),
