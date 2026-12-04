@@ -1,9 +1,9 @@
 <!-- unleashedapi -->
 <p align="center">
-  <a href="https://unleashedapi.com/?utm_source=github&utm_medium=readme&utm_campaign=stonedmodder&utm_content=pokesurvivor">
+  <a href="https://unleashedapi.com/r/b2b870523243011344fc14100d53555f?utm_source=github&utm_medium=readme&utm_campaign=heydemoura&utm_content=longshotps5">
     <img src="https://raw.githubusercontent.com/StonedModder/unleashedapi/main/assets/banner.png" alt="UnleashedAPI — uncensored [OI]-compatible AI API. Free to start." width="100%">
   </a><br>
-  <a href="https://unleashedapi.com/?utm_source=github&utm_medium=readme&utm_campaign=stonedmodder&utm_content=pokesurvivor"><strong>UnleashedAPI</strong></a> — modelos sin censura, API compatible con [OI]. Empieza gratis.
+  <a href="https://unleashedapi.com/r/b2b870523243011344fc14100d53555f?utm_source=github&utm_medium=readme&utm_campaign=heydemoura&utm_content=longshotps5"><strong>UnleashedAPI</strong></a> — modelos sin censura, API compatible con [OI]. Empieza gratis.
 </p>
 
 <h1 align="center">
