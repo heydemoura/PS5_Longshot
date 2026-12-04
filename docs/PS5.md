@@ -74,8 +74,10 @@ together.
       cause is under "Open questions"
 - [x] Frame generation: [PS5_MihawkGen](https://github.com/mihawk-99/PS5_MihawkGen) makes the frames between the game's (below)
 - [x] Stalls of 1.8 s in play: the test tools' own (below), none in a player's run
-- [ ] Frame rate in play: 33-40 fps in Kokiri Forest where the PC build is GPU-bound at 60 (shown at twice that with frame
-      generation)
+- [ ] Frame rate in play: **47.4 fps** in Kokiri Forest on a PS5 Pro (the render thread and the renderer at -O3; 39.8 before
+      them), where the PC build is GPU-bound at 60 (shown at twice that with frame generation). The frame is the replay's,
+      not the GPU's there: 20 ms of replay against 8.9 ms of GPU, so it is a CPU-bound frame on a console whose 13 cores are
+      mostly idle — the next work is in the replay's own path (its draw phase 14 ms, descriptors 5 ms)
 - [ ] A scene's first frames: 0.3-0.6 s, 3 s where its shaders are met for the first time
 - [ ] Memory: Hyrule Castle Town ran out on arrival with textures of up to 1024 texels (two runs of three); the console's
       default is 512 (`RX_VK_TEX_MAX_DIM`), where the town plays with 180-500 MiB of 13.2 GB free and a few shaders still
