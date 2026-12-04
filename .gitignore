@@ -37,6 +37,11 @@ __pycache__/
 *.sha1
 *.log
 
+# (the PS5 title build: dist/<titleId> holds the executable and the game's image made from the .nup, and .local holds the
+# build's dependencies: neither is source, and dist/ holds game data that never leaves the PC, CONTRIBUTING.md)
+/dist/
+/.local/
+
 # ---- Linux builds ----
 build-linux/
 

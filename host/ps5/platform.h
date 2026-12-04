@@ -25,9 +25,9 @@ double now_seconds(void);
 
 /* 1 on a PS5 Pro, 0 on a base PS5, -1 when the console does not say. From sceKernelHasNeoMode and sceKernelIsNeoMode
  * (libkernel's, the ones a title may call: the model-name call the SDK's samples/hwinfo uses belongs to a library a title
- * loads none of, so it would be a null import), read once and kept. Neo mode is the Pro's: a base PS5 answers 0 to both, a Pro 1. The render thread is safe only on the Pro
- * (docs/PS5.md, Threaded rendering): it reads memory the game has moved on from, which the Pro's memory keeps right where a
- * base PS5 hung. */
+ * loads none of, so it would be a null import), read once and kept. Neo mode is the Pro's: a base PS5 answers 0 to both, a
+ * Pro 1. The render thread is safe only on the Pro (docs/PS5.md, Threaded rendering): it reads memory the game has moved on
+ * from, which the Pro's memory keeps right where a base PS5 hung. */
 int platform_is_pro(void);
 
 /* The pad, in the console's button numbering. */

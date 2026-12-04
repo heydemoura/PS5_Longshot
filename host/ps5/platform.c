@@ -10,7 +10,6 @@
  */
 #include "platform.h"
 
-
 #include <ps5platform/klog.h>
 
 #include <pthread.h>

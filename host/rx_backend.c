@@ -376,8 +376,8 @@ int hos_mouse_pointer(MkwVkPointer *out);   /* display.c, posix/display_sdl.c */
 int hos_sdl_gyro_status(void);   /* pad_sdl.c */
 static uint8_t *host_romfs_read(const char *rel, size_t *n, size_t limit) { return hos_romfs_read(rel, n, limit); }
 static void host_romfs_free(void *p) { free(p); }
-/* (version 49, longshot) the console's kind, for the render thread's Auto (vk_menu.cpp threaded_choice): the Pro's models
-   are CFI-7xxx; a base PS5's CFI-1xxx and CFI-2xxx; -1 off the console or when the model could not be read */
+/* (version 49, longshot) the console's kind, for the render thread's Auto (vk_menu.cpp threaded_choice): platform_is_pro's
+   1 a PS5 Pro, 0 a base PS5; -1 off the console or when the console did not say */
 static int host_console_pro(void) {
 #ifdef __PROSPERO__
     return platform_is_pro();
