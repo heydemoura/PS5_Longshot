@@ -1257,6 +1257,49 @@ void prompts_at_once(const Row& r) {
 // with 120-200 ms of GPU time a frame on the game's own dynamic resolution, docked at 2048 x 1152
 } // namespace   // (#1633: asked by the modules too, menu_module.h's "what modules ask the renderer")
 bool laptop_applied = false;
+/// (PS5) The Quality preset row's PS5 and PS5 Pro (menu/preset.cpp, kConsolePreset): the rows as they were set on each console
+/// after the measuring there. The PS5's (a base console, 2026-11-27): 1280x720 with the handheld profile (as
+/// fast as docked, 80 to 300 MiB more free), the Upscaler at Auto (upscale_gov.h) with the game's dynamic resolution, Sharpness 100, frame
+/// generation 2x by Lossless Scaling's where its file is (else the network's), grass at 4x. The Pro's (2026-11-22): 3200x1800
+/// docked, FSR 3.1 with the game's dynamic resolution, Sharpness 70, the same frame generation; the upscaler by the load is
+/// off there (not measured on a Pro). The output's size and the profile take a restart, asked at the next close
+int console_preset_applied = 0;
+void console_preset_apply(int which) {
+#ifdef __PROSPERO__
+    const bool pro = which == 2;
+    for (int* v : {&opts.dlss, &opts.resolution, &opts.sharpness, &opts.handheld, &opts.framegen, &opts.framegen_by,
+                   &opts.output_res, &opts.upscale, &opts.anisotropy, &opts.grass_distance})
+        env_release(v);
+    opts.output_res = pro ? output_choice_of(3200, 1800) : output_choice_of(1280, 720);
+    for (Row& r : rows)
+        if (r.value == &opts.output_res) r.hi = last_choice();
+    opts.handheld = pro ? 0 : 1;
+    const bool fsr4 = fsr4_why() == FSR_OK;
+    opts.dlss = pro || !fsr4 ? (int)ur::FSR3 : (int)ur::FSR4;
+    opts.upscaler_auto = pro ? 0 : 1, opts.mode_auto = 0;
+    opts.resolution = 0;   // (Dynamic resolution on: the game's own)
+    opts.sharpness = pro ? 70 : 100;
+    opts.upscale = 1, opts.anisotropy = 4;
+    opts.framegen = 1;
+    opts.framegen_by = framegen_lossless_file() ? fg_by::kLossless : fg_by::kMihawk;
+    if (!pro) opts.grass_distance = 3, grass_distance_now.store(3, std::memory_order_relaxed);
+    samplers_changed();
+    temporal_reset_failure();
+    console_preset_applied = which;
+    menu_refresh = true;
+    {   // (the output's size and the profile take a restart: asked at the next close, as for a row set by hand)
+        int now[mr::kMax];
+        restart_values(now);
+        restart_state.note(now);
+    }
+    save();
+    logf("menu: the %s preset: %s, %s, the upscaler by the load %s, frame generation by %s", pro ? "PS5 Pro" : "PS5",
+         pro ? "3200x1800 docked" : "1280x720 handheld", opts.dlss == ur::FSR4 ? "FSR 4" : "FSR 3.1", pro ? "off" : "on",
+         fg_by::name(opts.framegen_by));
+#else
+    (void)which;
+#endif
+}
 void weak_laptop_apply() {
     apply_preset(1);   // (Minimum: its scaling rows, the handheld profile, its mip trimming on a small or shared GPU)
     env_release(&opts.dlss);
@@ -1304,6 +1347,7 @@ void set_row(Row& r, int v, int dir, bool keep = true) {
 #ifdef __PROSPERO__   // (the console's row has Auto as one more stop: upscale_gov.h)
     if (r.value == &opts.dlss && dir) {
         v = upscale_gov::step_engine_auto(upscaler_row(), &opts.upscaler_auto, dir, upscalers_available());
+        menu_refresh = true;   // (Auto in or out with the engine as it was: the row's text changes all the same)
     } else
 #endif
     if (r.value == &opts.dlss) v = ur::step_engine(upscaler_row(), dir, upscalers_available());
@@ -1329,6 +1373,10 @@ void set_row(Row& r, int v, int dir, bool keep = true) {
     if (stops_at_ends(r)) v = std::min(std::max(v, r.lo), r.hi);   // (a scale: it stops at its ends)
     if (r.value == &opts.preset) {
         *r.value = v > r.hi ? r.lo : v < r.lo ? r.hi : v;
+#ifdef __PROSPERO__   // (the console's two, PS5 and PS5 Pro: every row as it was set on that console, console_preset_apply)
+        if (*r.value >= kConsolePreset) console_preset_apply(*r.value - kConsolePreset + 1);
+        else
+#endif
         apply_preset(*r.value);
     } else {
         *r.value = v > r.hi ? r.lo : v < r.lo ? r.hi : v;   // (Game language: written when the row is left, game_lang_tick)
@@ -4279,6 +4327,9 @@ void menu_init() {
             r.lo = fg_by::kLeast, r.hi = framegen_lossless_file() ? fg_by::kMost : fg_by::kMihawk;
             r.help = "Who makes the frames. Lossless Scaling's is offered with your own Lossless.dll in the game's lossless folder. Changes at once.";
         }
+    // (and the Quality preset row goes on to the console's PS5 and PS5 Pro, kConsolePreset: console_preset_apply)
+    for (Row& r : rows)
+        if (r.value == &opts.preset) r.hi = kConsolePreset + 1;
 #endif
     bool has_options = false;
     bool has_output = false;   // (an output_res= line: the Output resolution chosen; none: hos_output_default, as the host)
@@ -4428,7 +4479,7 @@ void menu_init() {
         opts.upscale = 0;
         opts.sharpness = 0;
     }
-    if (opts.preset > 0 && !has_memory_budget) opts.budget = opts.preset;   // (a file from before memory_budget: its preset's)
+    if (opts.preset > 0 && opts.preset <= kAutoPreset && !has_memory_budget) opts.budget = opts.preset;   // (a file from before memory_budget: its preset's)
     if (opts.preset == kAutoPreset && !has_memory_budget) opts.budget = 0;   // (Auto: its tier's, menu_auto_for_gpu)
     menu_debug_rows(opts.descriptor_reuse, opts.sampler_cache);   // (the Debug rows that apply in play: what was loaded)
     fps_level_now.store(fps_stats::level_of(opts.show_fps), std::memory_order_relaxed);
@@ -4883,9 +4934,15 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     static const int cycle = env_int("RX_VK_UPSCALE_GOV_CYCLE", 0);
     static const uint64_t room_line = (uint64_t)env_int("RX_VK_UPSCALE_GOV_ROOM_MB", 400) << 20;
     static const float low_fps = (float)env_int("RX_VK_UPSCALE_GOV_FPS", 40);
+    static const float gpu_line = (float)env_int("RX_VK_UPSCALE_GOV_GPU", (int)(ug::kGpuShare * 100 + 0.5f)) / 100.0f;
     static ug::Gov g;
     static int windows = 0;
     std::lock_guard lk(menu_mu);
+    // (RX_VK_CONSOLE_PRESET=1 / 2, a test: the PS5 / PS5 Pro preset row pressed once, at the first window in play)
+    if (static bool pressed = false; !pressed && draws >= 150) {
+        pressed = true;
+        if (const int which = env_int("RX_VK_CONSOLE_PRESET", 0); which == 1 || which == 2) console_preset_apply(which);
+    }
     if (!opts.upscaler_auto && !opts.mode_auto) return;
     if (draws < 150 || !(fps > 0) || menu_is_open()) return;
     ug::Rung l[ug::kMaxRungs];
@@ -4895,7 +4952,15 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     const uint64_t room = hos_ps5_direct_room();
     const float frame_ms = (float)(1000.0 / fps);
     windows++;
-    if (cycle > 0) {
+    // (the first window in play of a start: from the top of the ladder, the best engine that runs here, whatever rung the
+    // file was saved at. What a heavy place took down stayed down at the next starts too, in a place whose frame rate never
+    // passes the line to go back up: a PS5 Pro, 2026-12-01, two starts at the plain stretch with no step)
+    static bool begun = false;
+    const bool fresh = !begun;
+    begun = true;
+    if (fresh) {
+        g = ug::Gov{};
+    } else if (cycle > 0) {
         if (windows % cycle == 0) g.rung = (g.rung + 1) % n;
     } else {
         // (the line: 40 fps, RX_VK_UPSCALE_GOV_FPS=<n> another; under a cap, upscale_gov.h step)
@@ -4904,6 +4969,8 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
         in.fps = (float)fps, in.draws = (float)draws, in.low_fps = low_fps, in.cap_fps = target > 0 ? (float)(1000.0 / target) : 0.0f;
         in.room_ok = room >= room_line, in.skip_to = ug::next_engine(l, n, g.rung);
         in.need = l[g.rung].up == ur::OFF ? ug::kGainStretch : ug::kGain;
+        // (the GPU's busy time over the frame's: under gpu_line the CPU holds the frame rate, and no step down is taken)
+        in.gpu_share = frame_ms > 0 ? (float)(gpu_ms / frame_ms) : 1.0f, in.gpu_line = gpu_line;
         g = ug::step(g, n, in);
     }
     if (g.rung >= n) g.rung = n - 1;
@@ -4918,7 +4985,8 @@ void menu_upscale_gov_tick(double gpu_ms, double draws, double fps) {
     menu_refresh = true;
     logf("vk: the upscaler by the load: rung %d of %d, %s at %d%% (from rung %d): %.1f fps, the GPU at %.1f ms of a %.1f ms frame, "
          "%llu MiB free%s", g.rung, n, name[std::clamp(opts.dlss, 0, ur::kUpscalers - 1)], ur::percent(opts.resolution), at, fps,
-         gpu_ms, frame_ms, (unsigned long long)(room >> 20), g.blocked == ug::kBlocked ? "; the step down bought nothing" : "");
+         gpu_ms, frame_ms, (unsigned long long)(room >> 20),
+         fresh ? "; a new start, from the top of the ladder" : g.blocked == ug::kBlocked ? "; the step down bought nothing" : "");
     save();
 #else
     (void)gpu_ms, (void)draws, (void)fps;

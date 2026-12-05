@@ -41,11 +41,7 @@ const char* tx_upscaler(int) {
     // (by engine: DLAA and FSR 4's and XeSS's native AA are the Render resolution row's Native, upscaler_rows.h engine)
     // (the value chosen while it waits for the restart, under Streamline: upscaler_row)
 #ifdef __PROSPERO__   // (the console's Auto, upscale_gov.h: the engine the load has it at)
-    if (opts.upscaler_auto) {
-        static char b[64];
-        snprintf(b, sizeof b, "Auto: %s", t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)]);
-        return b;
-    }
+    if (opts.upscaler_auto) return "Auto";   // (the engine the load has it at is not said: the row reads as the choice)
 #endif
     return t[std::clamp(ur::engine(upscaler_row()), 0, ur::kUpscalers - 1)];
 }
@@ -81,6 +77,27 @@ MODULE_HINTS(hn_dynamic_resolution, 0,
              "Automatic: the game adjusts the 3D resolution dynamically to maintain frame rate.")
 #ifndef MENU_LAYOUT_ONLY
 int last_fixed_resolution = 3; // (remembered fixed resolution ID across Dynamic resolution On/Off; default 67% Quality)
+/// The Dynamic resolution row, set and read. The console's is the 3D's size in steps by the frame rate, Quality, Balanced,
+/// Performance under the engine, and with the Upscaler at Auto the next engine after them: one ladder, upscale_gov.h. Not
+/// the game's own dynamic size, which the ladder cannot see. On starts from Quality; Off keeps the size it was at.
+/// (Here and not in the rows: tests read the rows as text, and a row is one initializer)
+void dynamic_resolution_set(bool on) {
+#ifdef __PROSPERO__
+    opts.mode_auto = on;
+    if (on || !ur::percent(opts.resolution)) opts.resolution = 3;
+#else
+    int next_up = upscaler();
+    opts.resolution = ur::toggle_dynamic_resolution(upscaler(), opts.resolution, on, &last_fixed_resolution, &next_up);
+    if (next_up != upscaler()) opts.dlss = next_up;
+#endif
+}
+bool dynamic_resolution_set_on() {
+#ifdef __PROSPERO__
+    return opts.mode_auto || !ur::percent(opts.resolution);
+#else
+    return ur::dynamic_resolution_on(upscaler(), opts.resolution);
+#endif
+}
 /// Format a fixed Render resolution stop ID (for the stepped slider and drag preview, independent of full_scale(upscaler())).
 std::string tx_resolution_stop(int stop_v) {
     char b[64];
@@ -374,13 +391,9 @@ MENU_MODULE(upscaler) {
               .lo = 0, .hi = 1,
               .shown = MENU_HOOK([] { return !ur::render_fixed(upscaler()); }),
               .hint = hn_dynamic_resolution,
-              .on_change = MENU_HOOK([](int v) {
-                  int next_up = upscaler();
-                  opts.resolution = ur::toggle_dynamic_resolution(upscaler(), opts.resolution, v != 0, &last_fixed_resolution, &next_up);
-                  if (next_up != upscaler()) opts.dlss = next_up;
-              }),
+              .on_change = MENU_HOOK([](int v) { dynamic_resolution_set(v != 0); }),
               .unsaved = true,
-              .sync = MENU_HOOK([] { return ur::dynamic_resolution_on(upscaler(), opts.resolution) ? 1 : 0; })},
+              .sync = MENU_HOOK([] { return dynamic_resolution_set_on() ? 1 : 0; })},
              menu::after("handheld_profile").order(35))
         .row({.key = "resolution",
               .label = "Render resolution",
@@ -388,7 +401,7 @@ MENU_MODULE(upscaler) {
               .kind = menu::Kind::Slider,
               .value = &opts.resolution,
               .lo = 0, .hi = ur::kValues - 1,
-              .shown = MENU_HOOK([] { return !ur::dynamic_resolution_on(upscaler(), opts.resolution); }),
+              .shown = MENU_HOOK([] { return !dynamic_resolution_set_on(); }),   // (hidden while Dynamic resolution moves it)
               .locked = MENU_HOOK([] { return fixed_by_line(ur::render_fixed(upscaler()), hn_resolution(opts.resolution, -1)); }),
               .text = MENU_HOOK([](int v) { return std::string(tx_resolution(v)); }),
               .hint = MENU_HOOK(hn_resolution),

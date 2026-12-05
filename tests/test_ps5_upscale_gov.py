@@ -159,14 +159,66 @@ int main() {
     CHECK("nor did the engine: back to where it was, and no step down for a while", s2.rung == 0 && s2.back == -1 &&
           s2.blocked == kBlocked);
 
-    // the Upscaler row with Auto as a stop
-    int a = 0;
-    CHECK("Right from the game's own: FSR 3.1", step_engine_auto(ur::GAME, &a, 1, all) == ur::FSR3 && !a);
-    CHECK("Right from Off, the last: Auto, the value kept", step_engine_auto(ur::OFF, &a, 1, all) == ur::OFF && a == 1);
-    CHECK("Right from Auto: the first engine", step_engine_auto(ur::OFF, &a, 1, all) == ur::GAME && !a);
-    CHECK("Left from the game's own: Auto", step_engine_auto(ur::GAME, &a, -1, all) == ur::GAME && a == 1);
-    CHECK("Left from Auto: the last engine", step_engine_auto(ur::FSR4, &a, -1, all) == ur::OFF && !a);
-    CHECK("Left from FSR 4: FSR 3.1", step_engine_auto(ur::FSR4, &a, -1, all) == ur::FSR3 && !a);
+    // the GPU's share of the frame: no step down where the CPU holds the frame rate
+    const auto WG = [&](float fps, float share) {
+        In in = W(fps);
+        in.gpu_share = share;
+        return in;
+    };
+    Gov cpu1;
+    for (int i = 0; i < 12; i++) cpu1 = step(cpu1, 8, WG(31, 0.39f));
+    CHECK("under the line with the GPU at 39 % of the frame: the CPU's, no step however long", cpu1.rung == 0 && cpu1.low == 0 && cpu1.before == 0);
+    cpu1 = step(cpu1, 8, WG(31, 0.45f));
+    cpu1 = step(cpu1, 8, WG(31, 0.39f));
+    cpu1 = step(cpu1, 8, WG(31, 0.45f));
+    CHECK("a window of the CPU's between two of the GPU's: not two in a row", cpu1.rung == 0 && cpu1.low == 1);
+    cpu1 = step(cpu1, 8, WG(31, 0.45f));
+    CHECK("two in a row with the GPU at 45 %: a rung down", cpu1.rung == 1 && cpu1.before == 31.0f);
+    {
+        Gov v;
+        v = step(v, 8, WG(31, 0.45f));
+        v = step(v, 8, WG(31, 0.45f));
+        while (v.hold > 0) v = step(v, 8, WG(31, 0.45f));
+        auto in = WG(31.5f, 0.39f);
+        in.skip_to = 3;
+        const Gov cpuv = step(v, 8, in);
+        CHECK("a step that bought nothing, the GPU now under the line: given back, not on to the next engine",
+              v.rung == 1 && cpuv.rung == 0 && cpuv.blocked == kBlocked && cpuv.before == 0);
+        in.gpu_share = 0.45f;
+        const Gov gpuv = step(v, 8, in);
+        CHECK("the same with the GPU over the line: on to the next engine's first rung", gpuv.rung == 3 && gpuv.back == 0);
+    }
+    Gov cpu2;
+    cpu2.rung = 2, cpu2.high = 3;
+    cpu2 = step(cpu2, 8, WG(31, 0.2f));
+    CHECK("and such a window is not one over the high line either", cpu2.rung == 2 && cpu2.high == 0);
+    {
+        In in = W(31);
+        in.gpu_share = 0.55f, in.gpu_line = 0.60f;
+        Gov cpu3;
+        for (int i = 0; i < 4; i++) cpu3 = step(cpu3, 8, in);
+        CHECK("the line is the caller's (RX_VK_UPSCALE_GOV_GPU)", cpu3.rung == 0);
+    }
+    CHECK("the share not given: as if the GPU filled the frame", In().gpu_share == 1.0f && In().gpu_line == kGpuShare);
+
+    // the console's Upscaler row: Auto, FSR 4, FSR 3.1, Off
+    int a = 1;
+    CHECK("Right from Auto: FSR 4", step_engine_auto(ur::FSR4, &a, 1, all) == ur::FSR4 && !a);
+    CHECK("Right from FSR 4: FSR 3.1", step_engine_auto(ur::FSR4, &a, 1, all) == ur::FSR3 && !a);
+    CHECK("Right from FSR 3.1: Off", step_engine_auto(ur::FSR3, &a, 1, all) == ur::OFF && !a);
+    CHECK("Right from Off: Auto, at the best that runs, not at Off", step_engine_auto(ur::OFF, &a, 1, all) == ur::FSR4 && a == 1);
+    CHECK("Left from Auto: Off", step_engine_auto(ur::FSR3, &a, -1, all) == ur::OFF && !a);
+    CHECK("Left from FSR 4: Auto", step_engine_auto(ur::FSR4, &a, -1, all) == ur::FSR4 && a == 1);
+    a = 0;
+    CHECK("the game's own, from another build's file: Right is Auto, at the best that runs", step_engine_auto(ur::GAME, &a, 1, all) == ur::FSR4 && a == 1);
+    a = 0;
+    CHECK("and Left is Off", step_engine_auto(ur::GAME, &a, -1, all) == ur::OFF && !a);
+    a = 1;
+    CHECK("no FSR 4 here: Right from Auto is FSR 3.1", step_engine_auto(ur::FSR3, &a, 1, no4) == ur::FSR3 && !a);
+    a = 0;
+    CHECK("and Auto from Off there starts at FSR 3.1", step_engine_auto(ur::OFF, &a, 1, no4) == ur::FSR3 && a == 1);
+    a = 0;
+    CHECK("FSR 4's native AA counts as FSR 4", step_engine_auto(ur::FSR4_AA, &a, 1, all) == ur::FSR3 && !a);
     if (!fails) std::puts("upscale governor: ok");
     return fails ? 1 : 0;
 }
@@ -177,6 +229,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cxx", default="g++")
     args = ap.parse_args()
+    # the source: the governor is given the GPU's share, and a start is from the top of the ladder
+    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    tick = menu[menu.index("void menu_upscale_gov_tick("):]
+    tick = tick[:tick.index("\n}\n")]
+    checks = [
+        ("in.gpu_share = frame_ms > 0 ? (float)(gpu_ms / frame_ms) : 1.0f, in.gpu_line = gpu_line;" in tick,
+         "the governor is not given the GPU's share of the frame"),
+        ('env_int("RX_VK_UPSCALE_GOV_GPU", (int)(ug::kGpuShare * 100 + 0.5f))' in tick, "the share's line has no switch"),
+        ("if (fresh) {\n        g = ug::Gov{};" in tick, "a start is not from the top of the ladder"),
+        (tick.index("if (draws < 150") < tick.index("static bool begun = false;"),
+         "the start is counted before the game is in play"),
+    ]
+    bad = [why for ok, why in checks if not ok]
+    if bad:
+        raise SystemExit("FAIL: " + "; ".join(bad))
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "t.cpp"
         src.write_text(FIXTURE)

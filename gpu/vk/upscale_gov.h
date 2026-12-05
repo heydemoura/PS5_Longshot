@@ -1,6 +1,7 @@
 /* (PS5) The upscaler by the GPU's load: the Upscaler row's Auto and the Resolution mode row's Auto (menu/upscaler.cpp), as
    plain functions. A ladder of (upscaler, Render resolution) rungs, best picture first, and a governor that goes a rung down
-   while the frame rate is under a line (and the step buys some) and back up, slowly, when it is over another. No Vulkan, no menu:
+   while the frame rate is under a line and the GPU is busy a share of the frame (and the step buys some), and back up, slowly,
+   when the frame rate is over another. No Vulkan, no menu:
    tests/test_ps5_upscale_gov.py checks them.
 
    Why steps and not the game's dynamic resolution alone: on the console FSR 4 costs about 4 ms of GPU time a frame whatever
@@ -84,27 +85,37 @@ struct Gov {
 };
 constexpr int kDown = 2, kUp = 4, kUpMax = 32, kHold = 1, kHeld = 24, kBlocked = 40, kJudge = 6;
 constexpr float kGain = 1.03f, kGainStretch = 1.10f, kSameScene = 0.15f, kGainGuess = 1.25f, kUpMargin = 1.05f;
+/// The GPU's busy time over the frame's under which no step down is taken: the CPU holds the frame rate there, and a cheaper
+/// picture buys nothing. From the steps of 2026-11-28 on a base PS5 (66 of them): where a step paid (Hyrule Field, FSR 4) the
+/// GPU was at 43 to 58 % of the frame; where none did (Castle Town's market in handheld, 2,600 draws) at 35 to 37 %; and on a
+/// PS5 Pro in Kokiri Forest (2026-12-01) at 39 %, where the step to the plain stretch was taken and kept
+constexpr float kGpuShare = 0.40f;
 
 /// One window's measures. fps: the frame rate; draws: the draws a frame (the scene's weight on the CPU); low_fps: the line
 /// (menu_upscale_gov_tick: 40, under the cap when there is one); cap_fps: the cap, 0 none; room_ok: memory is not short (no
 /// step up otherwise: a larger 3D and FSR 4 take some); skip_to: next_engine() of the rung now; need: the gain the rung now
-/// had to buy (kGainStretch for the plain stretch, whose picture is the roughest: not for 3 %; else kGain)
+/// had to buy (kGainStretch for the plain stretch, whose picture is the roughest: not for 3 %; else kGain); gpu_share: the
+/// GPU's busy time over the frame's (1: not known, as if it filled it); gpu_line: the share under which no step down is taken
 struct In {
     float fps = 0, draws = 0, low_fps = 40, cap_fps = 0;
+    float gpu_share = 1, gpu_line = kGpuShare;
     bool room_ok = true;
     int skip_to = -1;
     float need = kGain;
 };
 
-/// One window, by the frame rate itself. (The GPU's share of the frame was the first rule and never moved: on a base PS5 at
-/// 1080p it read 57 % with FSR 4 at Quality, where FSR 3.1 ran 6 fps faster and the plain stretch 8 to 10: the GPU's time is
-/// on the frame's path long before it fills it. 2026-11-28.)
-/// Down: under the low line two windows in a row. The step is judged by the first window after it with the draws within
+/// One window, by the frame rate, and by the GPU's share of the frame for a step down. (The GPU filling the frame, 90 % of
+/// it, was the first rule and never moved: on a base PS5 at 1080p it read 57 % with FSR 4 at Quality, where FSR 3.1 ran 6 fps
+/// faster and the plain stretch 8 to 10: the GPU's time is on the frame's path long before it fills it. 2026-11-28. The
+/// frame rate alone was the second, and stepped down where the replay thread was the limit: kGpuShare.)
+/// Down: under the low line with the GPU at gpu_line of the frame or more, two windows in a row (a window under the line
+/// with the GPU below that is the CPU's: it counts for neither way). The step is judged by the first window after it with the draws within
 /// 15 % of those before (the same scene: in Castle Town a turn of the camera is 700 draws or 2,600, 48 fps or 28, whatever
 /// the upscaler; unjudged after kJudge windows, it is given back). Less than `need` faster: a smaller 3D under the same engine goes
 /// on to the next engine's first rung, judged against the same frame rate (FSR 4's cost does not follow the 3D's size: Quality
-/// to Performance bought nothing where FSR 3.1 bought 6 fps); else the rung is given back and no step down is tried for
-/// kBlocked windows (the CPU holds the frame rate).
+/// to Performance bought nothing where FSR 3.1 bought 6 fps), where the GPU is still at gpu_line of the frame or more (on a
+/// PS5 Pro in Castle Town that step on was taken at 39 %, 2026-12-05); else the rung is given back and no step down is tried
+/// for kBlocked windows (the CPU holds the frame rate).
 /// Up: over the low line by what the step down to this rung bought (kGainGuess when not measured) and 5 % more, so the rung
 /// above would still be over the line, four windows in a row; a step up that came down again within kHeld windows doubles
 /// that wait (to kUpMax), one that held puts it back
@@ -130,7 +141,8 @@ inline Gov step(Gov g, int rungs, const In& in) {
         } else {
             const float ratio = in.fps / g.before;
             g.judging = 0;
-            if (ratio < in.need && g.rung > 0 && g.back < 0 && in.skip_to > g.rung && in.skip_to < rungs) {
+            if (ratio < in.need && g.rung > 0 && g.back < 0 && in.skip_to > g.rung && in.skip_to < rungs &&
+                in.gpu_share >= in.gpu_line) {
                 g.back = g.rung - 1, g.rung = in.skip_to, g.low = g.high = 0, g.hold = kHold;   // (g.before: still the one to beat)
                 return g;
             }
@@ -147,7 +159,9 @@ inline Gov step(Gov g, int rungs, const In& in) {
     const float bought = g.rung < kMaxRungs && g.gain[g.rung] > 0 ? g.gain[g.rung] : kGainGuess;
     float high = in.low_fps * bought * kUpMargin, low = in.low_fps;
     if (in.cap_fps > 0 && high > in.cap_fps * 0.97f) high = in.cap_fps * 0.97f, low = low < in.cap_fps * 0.85f ? low : in.cap_fps * 0.85f;
-    if (in.fps < low) {
+    if (in.fps < low && in.gpu_share < in.gpu_line) {
+        g.low = g.high = 0;   // (the CPU holds the frame rate: a cheaper picture would buy nothing)
+    } else if (in.fps < low) {
         g.high = 0;
         if (++g.low >= kDown && g.rung < rungs - 1 && !g.blocked) {
             g.rung++, g.low = 0, g.hold = kHold, g.before = in.fps, g.before_draws = in.draws, g.judging = 0;
@@ -163,26 +177,27 @@ inline Gov step(Gov g, int rungs, const In& in) {
     return g;
 }
 
-/// The Upscaler row's next value with Auto as one more stop, between the last engine and the first (upscaler_rows.h
-/// step_engine wraps there). *auto_on: whether Auto is chosen, in and out. Leaving Auto: Right the first engine, Left the last
+/// The console's Upscaler row: Auto, FSR 4 (where it runs), FSR 3.1 (where it runs) and Off, in that order, wrapping. Not
+/// the game's own network (it does not translate on the console, where its input was stretched as Off's is) nor the PC's
+/// engines. *auto_on: whether Auto is chosen, in and out. Returns the engine for opts.dlss: under Auto the best that runs
+/// here (the governor moves it from there: menu_upscale_gov_tick). A
+/// value from another build's file (the game's own, say) steps to Auto with Right and to Off with Left
 inline int step_engine_auto(int upscaler, int* auto_on, int dir, unsigned available) {
-    constexpr int kEngines[] = {ur::GAME, ur::DLSS, ur::FSR3, ur::FSR4, ur::XESS, ur::OFF};   // (step_engine's order)
-    constexpr int n = sizeof kEngines / sizeof kEngines[0];
-    const auto at = [&](int u) {
-        for (int i = 0; i < n; i++)
-            if (kEngines[i] == ur::engine(u)) return i;
-        return 0;
-    };
-    if (*auto_on) {
-        *auto_on = 0;
-        // (from before the first, or after the last: step_engine from the other end)
-        return ur::step_engine(dir > 0 ? ur::OFF : ur::GAME, dir, available);
-    }
-    const int next = ur::step_engine(upscaler, dir, available);
-    const bool wrapped = dir > 0 ? at(next) <= at(upscaler) : at(next) >= at(upscaler);
-    if (!wrapped) return next;
-    *auto_on = 1;
-    return upscaler;   // (the governor picks from here: menu_upscale_gov_tick)
+    constexpr int kAuto = -1;
+    int stops[4], n = 0;
+    stops[n++] = kAuto;
+    if (available & ur::bit(ur::FSR4)) stops[n++] = ur::FSR4;
+    if (available & ur::bit(ur::FSR3)) stops[n++] = ur::FSR3;
+    stops[n++] = ur::OFF;
+    const int e = ur::engine(upscaler);
+    int at = -1;
+    for (int i = 0; i < n; i++)
+        if (*auto_on ? stops[i] == kAuto : stops[i] == e) at = i;
+    const int to = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + (dir > 0 ? 1 : n - 1)) % n;
+    *auto_on = stops[to] == kAuto;
+    // (Auto starts from the best that runs here, whatever the row was at: stepped to from Off it kept Off and read
+    // "Auto: Off", the plain stretch until the frame rate was high enough to leave it. Off when neither FSR runs)
+    return stops[to] != kAuto ? stops[to] : stops[1];
 }
 
 } // namespace mkwvk::upscale_gov

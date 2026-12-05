@@ -195,6 +195,7 @@ extern Options opts;
 int* menu_game_value(int id);   // (the value of the game's row with this option id, game/options.h; nullptr: no such row)
 bool menu_game_option(int id, int* out);   // (the option callback's answer for it, a Toggle's 0 or 1; false: not a game row's)
 const ::GameMenuRow* menu_game_row(const int* value);   // (the game's row whose value this is, nullptr for another)
+constexpr int kConsolePreset = 7;   // (PS5: the Quality preset's PS5, and PS5 Pro after it: console_preset_apply)
 constexpr int kAutoPreset = 6;   // (the Quality preset Auto (this PC): menu_auto_for_gpu, auto_settings.h)
 
 void menu_init();             // (the options from the file, once)
