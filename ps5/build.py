@@ -229,6 +229,9 @@ def jobs_for(gen_dir):
     lib_digest = tree_digest(os.path.join(VK, "eden"), os.path.join(VK, "sirit"), os.path.join(VK, "compat"))
     vk_digest = tree_digest(VK, os.path.join(ROOT, "gpu", "compat"), os.path.join(ROOT, "gpu", "render"), POSIX, PS5,
                             os.path.join(ROOT, "gpu", "third_party", "suyu", "video_core", "textures"))
+    # (switches.def is compiled into the switch table: without it in the key a new switch's row was left out of the build,
+    # "is set, and is not a switch of this build")
+    vk_digest += tree_digest(VK, ext=(".def",))
     # Dear ImGui (the menu and the overlays: vk_imgui.cpp, vk_menu.cpp), as nx2/build.py compiles it; the game's font files
     # are zstd frames, read with the console's zstd (ps5/tools/build-zstd.sh), not third_party/zstd's second copy
     # (Lossless Scaling's frame generation: gpu/vk/lsfg's three changed files before third_party/lsfg's, the same names)
