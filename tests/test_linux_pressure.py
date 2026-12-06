@@ -8,12 +8,13 @@ nearly full and earlyoom killed the process. Checked here without a GPU or game:
   RX_VK_AVAIL_RESERVE_MB (1536 MB) and RX_VK_COMMIT_RESERVE_MB (2560 MB);
 - texture_frame() samples /proc/meminfo every 30 frames, cuts the texture budget on integrated GPUs with PressureHold, drains
   the target pool (pool_pressure 2), wakes VRAM compaction at its pressed thresholds (compact.pressed), frees idle staging arenas
-  on entry and after 5 s idle, and checks malloc_trim every 600 frames;
+  on entry and after 5 s idle, reclaims empty capture arena blocks on each pressure sample, and checks malloc_trim every 600 frames;
 - imports_give_back() acts once per sample, trims spare capture buffers to 32 MB and unpins idle unmirrored guest-pool imports
   for the shortfall less dead_import_bytes and evicted_import_bytes;
 - pipeline_cache_play() on Linux (<= 20 GB RAM or under pressure) and on the PS5 drops ready programs' VkShaderModules whose pipelines were
-  built in the precompile (remade from longshot_programs.bin by program_cache_complete_graphics when play builds a new pipeline
-  variant), then runs malloc_trim(0).
+  built in the precompile, or made from the caches by the pass before the title of a start that loads at the game's create
+  calls (precompile_at_create), remade from longshot_programs.bin by program_cache_complete_graphics when play builds a new
+  pipeline variant, then runs malloc_trim(0).
 
 python -I -B tests/test_linux_pressure.py [--cxx g++]
 """
@@ -57,6 +58,7 @@ def check_source():
           "have_meminfo = linux_pressure::read_meminfo(&cached_avail, &cached_swap, nullptr, nullptr, &cached_has_swap);",
           "linux_shortfall_bytes.store(over, std::memory_order_relaxed);",
           "linux_shortfall_seq.fetch_add(1, std::memory_order_release);",
+          "if (over) memory_capture_arena_pressure();",
           "held_cached = hold.step(total_bytes, cached_avail, cached_swap, avail_res, commit_res,",
           "const bool igpu = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;",
           "budget = std::min(budget, held);",
@@ -73,6 +75,8 @@ def check_source():
         raise SystemExit("vk_texture.cpp: the Linux memory-pressure rule comes after rule_target reads rule_budget")
 
     need("vk_memory.cpp", mem, ['#include "linux_pressure.h"', "void cap_free_trim(uint64_t keep_bytes)", "uint64_t evicted_import_bytes = 0;"])
+    need("vk_memory.cpp: memory_capture_arena_pressure()", block(mem, "void memory_capture_arena_pressure()"),
+         ["cap_note_arena_given_back(cap_arena_give_back());"])
     imp = block(mem, "void imports_give_back()")
     need("vk_memory.cpp: imports_give_back()", imp,
          ["if (const uint64_t over = linux_pressure_shortfall(&over_seq)) {",
@@ -102,6 +106,17 @@ def check_source():
     need("vk_draw.cpp: precompile_run()", pre,
          ["wanted_variants.insert(mix(n->prog, n->variant))",
           "if (!p.compute && wanted_variants.count(mix(p.key, p.variant))) program_cache_note_built(p);"])
+    # (and the start that loads at the game's create calls: the programs its pass before the title keeps ready, the mesh
+    # fallback's, kept their vertex and fragment modules for the session, 269 MB of SPIR-V over 2,291 programs on a Steam
+    # Machine. Noted as built where every noted pipeline of the variant came from the caches, none unread and none cold)
+    create = block(draw, "void precompile_at_create(")
+    need("vk_draw.cpp: precompile_at_create()", create,
+         ["if (const VkPipeline pl = pipeline_from_caches(p, *note, &cold)) pass->kept_pipes += pipeline_keep_ready(r.key, pl), built++;",
+          "else pass->kept_cold++, left++;",
+          "if (!pipe_note_at(in, r.at, note.get())) {\n                        left++;",
+          "if (built && !left) program_cache_note_built(p);"])
+    if not create.index("pass->kept_cold++, left++;") < create.index("if (built && !left) program_cache_note_built(p);"):
+        raise SystemExit("vk_draw.cpp: precompile_at_create() notes a program as built before its noted pipelines are asked for")
     pipe = block(draw, "PipeEntry* graphics_pipeline(")
     need("vk_draw.cpp: graphics_pipeline()", pipe,
          ["if (program_cache_complete_graphics(p)) e->pipeline = build_graphics(p, s, at, topo);",

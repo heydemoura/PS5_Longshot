@@ -192,6 +192,15 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
 - **Memory** is one reservation of 512 GB (`host/hos.h`). The image sits at `0x80000000`, the heap grows up from 64 GB,
   and address regions grow down from 512 GB. Memory is committed when it is handed out or first touched.
 - **Guest threads** run on virtual cores (`HOS_VCORES`, on by default).
+- **The game's code stays in memory** (Linux). A guest thread that faults on a page of code the page cache let go waits
+  for the disk with its virtual core held, and the threads behind it, the main thread among them, wait too: on a 16 GB
+  PC with the game on a hard drive, frames of 100-500 ms while playing. So a host thread at nice 19
+  ([`host/code_warm.c`](../../../host/code_warm.c), `HOS_CODE_WARM`) touches each cached page of the process's
+  main executable's mappings every 2 s, and the kernel reclaims other memory first. It touches each run of cached pages
+  with one `madvise(MADV_POPULATE_READ)` of at most 64 KB on Linux 6.10 and later (a page at a time through
+  `process_vm_readv`, or `/proc/self/mem` under the game's sandbox, on older kernels, for a run that fails, or with
+  `HOS_CODE_WARM_COPY=1`). Its `code:` line in the log, once a minute, says how much code it keeps, what a pass
+  costs and which way it touched.
 - **Game-specific hooks** are gated on the game's build ID, never matched by guest address alone. For example, MKW's
   hooks check `hos_game_is_mkw`.
 
@@ -328,6 +337,12 @@ protected; a speculative prewarm never displaces a returned spare. Displaced
 buffers are destroyed outside the spare-pool mutex, using the usual asynchronous
 release path unless `RX_VK_CAP_FREE_ASYNC=0` is set.
 
+With `RX_VK_CAP_READY` (on on Linux) the places are by size: the twelve are for the spares of 32 MB and more, and the
+smaller ones have 32 of their own, within the same byte allowance. A completed capture that finds its kind's places
+full replaces a spare of that kind (the most represented size among them first, as above), so a small return never
+lets a large spare go for a place; one that finds the bytes short replaces any spare, as above. With
+`RX_VK_CAP_ARENA_MB` a capture's buffer made in the arena goes back to it and is no spare.
+
 `unaccounted` is the driver's count less the VRAM sum. It is the memory the renderer did not allocate itself: the
 swapchain, the driver's pipelines and its own objects, memory the upscaler libraries allocate internally, two small
 buffers made outside the allocator, plus a few tens of MB of timing noise. It reads `n/a` without
@@ -362,6 +377,22 @@ What the pools leave comes off the texture cache's budget. Within the allowance 
 smaller cards a floor that rises with an idle card up to half the allowance), so a full card does not evict the textures
 in use one pass after another. Past the allowance there is no floor (`floor_within`): the driver pages VRAM out to system
 memory there, and only the textures used in the last 60 presents stay.
+
+Below 60 fps, the compaction hold's three-second and reserve's ten-second waits, and the keep time for GPU-drawn
+textures, go by each texture's own time since it was last used (`vram_compact::AgeClock`, marked at each look at the
+budget; presents slower than 2 fps count as at 2 fps). The eviction's own wait stays 60 presents, and a texture the GPU
+drew is kept at least 120, since the game samples some textures at intervals measured in frames.
+`RX_VK_EVICT_BY_PRESENTS=1` keeps every wait in presents; at 60 fps or above they are the same either way.
+
+A texture the GPU drew that an eviction lets go is written back into the game's memory first, since its image holds the
+only copy of its texels. Its copies go into the present's uploads and nothing waits for them: the texture stays in the
+cache, *retiring*, its bytes counted as already gone, until a later present finds the GPU past the copies. Then its
+texels go into its memory (pages the CPU wrote since keep the CPU's bytes) and it is destroyed. One used, drawn into or
+finalized while retiring is live again, and one drawn over by another image since is not written back
+(`gpu/vk/evict_retire.h`). Guest pages unmapped or remapped under a retiring texture (`vmap_changing`) write it back
+into the old mapping at once and make it live again; its pending write-back is dropped, since it would land in the new
+mapping. `RX_VK_EVICT_WRITEBACK_WAIT=1` waits for the write-backs in the eviction pass instead, as
+before; that wait drained the queue and made a 320 ms frame on an RX 580.
 
 ### Each heap's budget
 

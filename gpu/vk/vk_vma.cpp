@@ -21,6 +21,7 @@
 #include "longshot_env.h"
 #endif
 #include "vram_compact.h"
+#include "vram_size_class.h"
 #include "memory_priority.h"
 #include "target_pool.h"
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the destructions and the invalidate below)
@@ -167,6 +168,7 @@ VmaPool images_pool() {
 // them) or kept from being freed while a pass is open. The render targets' images stay in their blocks above; DLSS's, the
 // frame interpolation's and the scratch ones in the images' pool
 VmaPool texture_pool = VK_NULL_HANDLE;
+VmaPool texture_small_pool = VK_NULL_HANDLE;   // (longshot) STWeaver-style size-class pool for <= 512 KB sampled textures
 bool texture_pool_tried = false;
 uint64_t texture_pool_kept = 0;   // (its blocks made at the start, which VMA keeps: bytes)
 VmaPool textures_pool() {
@@ -189,15 +191,41 @@ VmaPool textures_pool() {
     pi.blockSize = kImageBlock;
     pi.priority = memory_tiers().textures;
     texture_pool_kept = make_pool(pi, blocks_at_start(true), texture_pool) * kImageBlock;
-    logf("vk: textures from a pool of their own, %llu MB blocks (RX_VK_COMPACT), %llu made at the start%s",
-         (unsigned long long)(kImageBlock >> 20), (unsigned long long)(texture_pool_kept / kImageBlock), texture_pool ? "" : ": not made");
+    VmaPoolCreateInfo spi{};
+    spi.memoryTypeIndex = type;
+    spi.blockSize = vram_size_class::kSmallBlockBytes;
+    spi.priority = memory_tiers().textures;
+    make_pool(spi, 0, texture_small_pool);
+    logf("vk: textures from size-class pools: large %llu MB blocks (%llu at start), small <=%llu KB in %llu MB blocks%s",
+         (unsigned long long)(kImageBlock >> 20), (unsigned long long)(texture_pool_kept / kImageBlock),
+         (unsigned long long)(vram_size_class::kSmallMaxBytes >> 10),
+         (unsigned long long)(vram_size_class::kSmallBlockBytes >> 20), texture_pool ? "" : ": not made");
     return texture_pool;
+}
+VmaPool textures_pool_for(const VkImageCreateInfo& ci) {
+    VmaPool large = textures_pool();
+    if (!large) return VK_NULL_HANDLE;
+    if (texture_small_pool) {
+        const uint64_t est = vram_size_class::estimate_bytes(ci.extent.width, ci.extent.height, ci.extent.depth,
+                                                             ci.arrayLayers, ci.mipLevels, 4);
+        if (vram_size_class::is_small(est)) return texture_small_pool;
+    }
+    return large;
 }
 bool textures_pool_usage(uint64_t* block_bytes, uint64_t* free_bytes, uint64_t* kept_bytes) {
     if (!texture_pool) return false;
     VmaStatistics st{};
     vmaGetPoolStatistics(vma, texture_pool, &st);
-    *block_bytes = st.blockBytes, *free_bytes = st.blockBytes - std::min(st.blockBytes, st.allocationBytes);
+    uint64_t blk = st.blockBytes;
+    uint64_t fre = st.blockBytes - std::min(st.blockBytes, st.allocationBytes);
+    if (texture_small_pool) {
+        VmaStatistics sst{};
+        vmaGetPoolStatistics(vma, texture_small_pool, &sst);
+        blk += sst.blockBytes;
+        fre += sst.blockBytes - std::min(sst.blockBytes, sst.allocationBytes);
+    }
+    *block_bytes = blk;
+    *free_bytes = fre;
     if (kept_bytes) *kept_bytes = texture_pool_kept;
     return true;
 }
@@ -224,8 +252,18 @@ bool compact_over(uint64_t* freed_bytes, uint32_t* freed_blocks) {
 }
 bool image_compact_begin(uint64_t max_bytes_a_pass, uint32_t max_moves_a_pass) {
     if (compact_ctx || !texture_pool) return false;
+    VmaPool target_pool = texture_pool;
+    if (texture_small_pool) {
+        VmaStatistics lg{}, sm{};
+        vmaGetPoolStatistics(vma, texture_pool, &lg);
+        vmaGetPoolStatistics(vma, texture_small_pool, &sm);
+        const uint64_t lg_free = lg.blockBytes - std::min(lg.blockBytes, lg.allocationBytes);
+        const uint64_t lg_ret = vram_compact::returnable(lg.blockBytes, lg_free, texture_pool_kept);
+        const uint64_t sm_free = sm.blockBytes - std::min(sm.blockBytes, sm.allocationBytes);
+        if (sm_free > lg_ret) target_pool = texture_small_pool;
+    }
     VmaDefragmentationInfo di{};
-    di.pool = texture_pool;
+    di.pool = target_pool;
     di.maxBytesPerPass = max_bytes_a_pass;
     di.maxAllocationsPerPass = max_moves_a_pass;
     return vmaBeginDefragmentation(vma, &di, &compact_ctx) == VK_SUCCESS;
@@ -313,7 +351,7 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
         dai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
         if (vmaCreateImage(vma, &ci, &dai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
     }
-    if (VmaPool pool = textures && textures_pool() ? textures_pool()
+    if (VmaPool pool = textures && textures_pool() ? textures_pool_for(ci)
                        : target && target_images_pool() ? target_images_pool() : images_pool()) {
         VmaAllocationCreateInfo pai = ai;
         pai.pool = pool;
@@ -671,6 +709,134 @@ bool create_buffer_cached(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buf
     buffer_count(allocation, true);
     if (mapped) *mapped = info.pMappedData;
     return true;
+}
+// (longshot, RX_VK_CAP_ARENA_MB) The capture arena: host-cached memory for the captures' buffers made once, in blocks of a pool
+// each (one block, never more), each block kept mapped for good by a small allocation pinned in it and its pages touched once.
+// A capture's buffer is then a buffer bound inside a block (VMA's suballocation: its own allocation and offset, flushed and
+// read as any other), made and destroyed with no memory object made or freed, nothing mapped or unmapped and no page
+// faulted in: on Linux every one of those takes the process's one VM reservation, which the captures' copies faulted against
+// (vk_memory.cpp, cap_buf_get)
+namespace {
+struct CapArena {
+    VmaPool pool = VK_NULL_HANDLE;
+    VmaAllocation pin = nullptr;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    uint64_t block = 0;
+    bool gone = false;   // (given back under memory pressure, cap_arena_give_back: no buffer is made in it again)
+};
+std::vector<CapArena> cap_arenas;   // (made once, before cap_arena_ready; then only a block's gone, under cap_arena_mu)
+std::atomic<bool> cap_arena_ready{false};
+std::mutex cap_arena_mu;   // (a leaf: a buffer made in a block, a buffer's block looked up, a block given back)
+}  // namespace
+bool cap_arena_make(uint64_t block, int blocks, VkBufferUsageFlags usage, const std::atomic<bool>* stop, double* touch_ms) {
+    *touch_ms = 0;
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = block;
+    bi.usage = usage;
+    VmaAllocationCreateInfo ai{};
+    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+    ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    ai.priority = memory_tiers().rest;   // (RX_VK_MEMORY_PRIORITY: as the capture buffers made one by one, create_buffer_cached)
+    uint32_t type = 0;
+    if (vmaFindMemoryTypeIndexForBufferInfo(vma, &bi, &ai, &type) != VK_SUCCESS) return false;
+    std::vector<CapArena> made;
+    for (int i = 0; i < blocks && !stop->load(); i++) {
+        CapArena a;
+        a.block = block;
+        VmaPoolCreateInfo pi{};
+        pi.memoryTypeIndex = type;
+        pi.blockSize = block;
+        pi.minBlockCount = pi.maxBlockCount = 1;   // (its block made now, and never another)
+        pi.priority = memory_tiers().rest;
+        if (vmaCreatePool(vma, &pi, &a.pool) != VK_SUCCESS) break;
+        VkMemoryRequirements pin{};
+        pin.size = 64 << 10, pin.alignment = 64 << 10, pin.memoryTypeBits = 1u << type;
+        VmaAllocationCreateInfo pa{};
+        pa.pool = a.pool;
+        pa.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        pa.priority = pi.priority;   // (the block is its pool's, with the pool's priority)
+        VmaAllocationInfo info{};
+        if (vmaAllocateMemory(vma, &pin, &pa, &a.pin, &info) != VK_SUCCESS || !info.pMappedData) {
+            if (a.pin) vmaFreeMemory(vma, a.pin);
+            vmaDestroyPool(vma, a.pool);
+            break;
+        }
+        a.memory = info.deviceMemory;
+        const auto t0 = std::chrono::steady_clock::now();
+        const volatile uint8_t* base = static_cast<const volatile uint8_t*>(info.pMappedData) - info.offset;
+        for (uint64_t off = 0; off < block && !stop->load(); off += 4096) (void)base[off];   // (its pages mapped, once)
+        *touch_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        made.push_back(a);
+    }
+    if (made.empty() || stop->load()) return false;   // (at the exit: what was made goes with the process)
+    cap_arenas = std::move(made);
+    cap_arena_ready.store(true, std::memory_order_release);
+    return true;
+}
+bool cap_arena_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer, VmaAllocation& allocation, void** mapped) {
+    if (!cap_arena_ready.load(std::memory_order_acquire)) return false;
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = size;
+    bi.usage = usage;
+    std::lock_guard lk(cap_arena_mu);
+    for (const CapArena& a : cap_arenas) {
+        if (a.gone || size > a.block) continue;
+        VmaAllocationCreateInfo ai{};
+        ai.pool = a.pool;
+        ai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT;   // (room in its block, or none)
+        ai.priority = memory_tiers().rest;   // (no memory is made here: its block has the arena's pool's, cap_arena_make)
+        VmaAllocationInfo info{};
+        if (vmaCreateBuffer(vma, &bi, &ai, &buffer, &allocation, &info) != VK_SUCCESS) continue;
+        if (!info.pMappedData) {
+            vmaDestroyBuffer(vma, buffer, allocation);
+            continue;
+        }
+        buffer_count(allocation, true);
+        *mapped = info.pMappedData;
+        return true;
+    }
+    buffer = VK_NULL_HANDLE, allocation = nullptr;
+    return false;
+}
+bool cap_arena_owns(VmaAllocation allocation) {
+    if (!allocation || !cap_arena_ready.load(std::memory_order_acquire)) return false;
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(vma, allocation, &info);
+    std::lock_guard lk(cap_arena_mu);
+    for (const CapArena& a : cap_arenas)
+        if (!a.gone && info.deviceMemory == a.memory) return true;
+    return false;
+}
+void cap_arena_usage(uint64_t* bytes, uint64_t* used, int* blocks) {
+    *bytes = *used = 0, *blocks = 0;
+    if (!cap_arena_ready.load(std::memory_order_acquire)) return;
+    std::lock_guard lk(cap_arena_mu);
+    for (const CapArena& a : cap_arenas) {
+        if (a.gone) continue;
+        VmaStatistics s{};
+        vmaGetPoolStatistics(vma, a.pool, &s);
+        *bytes += s.blockBytes, *used += s.allocationBytes, ++*blocks;
+    }
+}
+/// (longshot, RX_VK_CAP_ARENA_MB) Under memory pressure (texture_frame and vk_memory.cpp cap_buf_free): every block that holds no capture's buffer,
+/// only the allocation that pins it, given back, its memory freed; a block still holding one stays until it holds none. A block
+/// given back is not made again: the captures past what is left take spares or buffers of their own, as before. The bytes given
+/// back
+uint64_t cap_arena_give_back() {
+    if (!cap_arena_ready.load(std::memory_order_acquire)) return 0;
+    std::lock_guard lk(cap_arena_mu);
+    uint64_t freed = 0;
+    for (CapArena& a : cap_arenas) {
+        if (a.gone) continue;
+        VmaStatistics s{};
+        vmaGetPoolStatistics(vma, a.pool, &s);
+        if (s.allocationCount > 1) continue;   // (a capture's buffer in it: the pin and that)
+        vmaFreeMemory(vma, a.pin);
+        vmaDestroyPool(vma, a.pool);
+        a.pin = nullptr, a.pool = VK_NULL_HANDLE, a.gone = true;
+        freed += a.block;
+    }
+    return freed;
 }
 bool host_cached(VmaAllocation allocation) {
     VkMemoryPropertyFlags f = 0;

@@ -342,15 +342,57 @@ BROKEN_C = [
 WIRED = {
     # (read at each walk of the write marks; the pages found, their order and the marks cleared are the same either way)
     "HOS_COLLECT_WIDE": "host/rx_backend.c",
+    # (read once at each f_808226e0 entry (iy == 0); the host kernel writes the exact same heightfield and Hi-Z pyramid bits
+    # as the lifted loop and keeps no state across calls)
+    "HOS_NATIVE_OCC_RASTER": "game/oot_occ_raster.c",
     # (read at each barrier sleep and each OR's wake; the game's loop looks at its masks again after a wait or a sleep alike,
     # and a wake skipped while off costs a waiter its 1 ms timeout at most)
     "HOS_OOT_BARRIER_WAIT": "game/oot_barrier.c",
     # (read at each nn::os::YieldThread; nothing is kept between two yields)
     "HOS_OS_YIELD": "host/hos_thread.c",
+    # (read at each present: the frame's step from its place in the display queue or from the call's time; the 5-frame mean
+    # takes either, and the display queue is kept the same way both)
+    "HOS_STEP_SHOWN": "host/nn_vi.c",
+    # (the renderer's, through MkwVkHost.ab_value: read at each present on the presenter thread; off, the line is let go
+    # (present_pace::due with no period) and starts again from the next present when back on)
+    "RX_VK_PRESENT_PACE": "gpu/vk/vk_replay.cpp",
+    # (read at each recording's start: when off, gpu_buffer_bind skips the 8-entry pool-span cache, tex_desc_memo wipes
+    # on reg_gen changes, and update_ubo_descriptors resolves every slot; flipping between recordings is safe because
+    # gpu_bind_stamp moves on every submission and lazy slot-version checks still catch stale entries)
+    "RX_VK_DESC_SPAN_FAST": "gpu/vk/vk_draw.cpp",
+    # (the renderer's, through MkwVkHost.ab_value: read once per recording at draw_begin_recording(); each recording runs
+    # one way whole: templates, push-constant dedup, pass target serials, and vertex state slice only skip redundant driver
+    # work or redundant checks within a single recording and keep identical GPU state across recordings)
+    "RX_VK_CMD_FAST": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: 0 runs legacy draw/bind_descriptors/begin_pass; 1 runs lean inline guards and
+    # O(1) descriptor/pass fast paths; 2 (=check) validates parity against legacy results)
+    "RX_VK_DRAW_OVERHEAD_LEAN": "gpu/vk/vk_draw.cpp",
     # (the renderer's, through MkwVkHost.ab_value: read at each recording's start; each recording converts one way whole, the
     # ring's y and z words are 1 for every value (filled once, slots at 48 bytes): tests/test_mesh_conv.py flips it between
     # recordings)
     "RX_VK_MESH_CONV": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: when mode changes, gpu_wrote and gpu_owned migrate cleanly between legacy std::map and
+    # the 2-level B-Trees via sync_from/sync_to, and TexGetMemo hits validate against destroy_gen)
+    "RX_VK_TEX_BTREE_GET_FAST": "gpu/vk/vk_texture.cpp",
+    # (read at each recording's start: flips between adaptive part threshold ramp + lazy upload CB and fixed legacy parts)
+    "RX_VK_PART_ADAPTIVE": "gpu/vk/vk_main.cpp",
+    # (read at each recording's start: when off, graphics_pipeline uses the baseline pipe_fast[2] + pipeline_key;
+    # when on, per-thread EDS3-aware 256x2 MRU L1 cache + 128x2 loads cache + direct compute_pipeline_key, sharing mine)
+    "RX_VK_PIPE_FAST": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: when on, hot vkCmd* commands encode compact POD packets with exact-size ring reservation;
+    # when off, the legacy closure encoder runs; the consumer decodes both packet kinds from the ring regardless)
+    "RX_VK_RECORDER_FAST": "gpu/vk/vk_replay.cpp",
+    # (read at each recording's start: when off, sampled texture descriptors resolve directly through handle_hits and
+    # sampler_for; when on, per-thread 2-way memo skips duplicate lookups only within unchanged registration/destroy/sampler
+    # generations)
+    "RX_VK_TEX_DESC_MEMO": "gpu/vk/vk_draw.cpp",
+    # (read live under cpu_words_mu / memory_end_submission / late_fix_reap / shadows_forget_written; cpu_words state is
+    # synchronized across mode 0 <-> 1 <-> 2 transitions under cpu_words_mu and produces identical write-back cuts)
+    "RX_VK_WB_CPU_WORDS_FAST": "gpu/vk/vk_main.cpp",
+    # (read at each recording's start: when off, uniform_range and read-only SSBOs run the legacy
+    # ub_overlay/grass_words/gpu_buffer_bind paths; when on, inline active-UB envelope bypass, grass_reach guard,
+    # cached SSBO addr/size reuse, and O(1) 64x2-way L1 ReadSpanTable run)
+    "RX_VK_UBO_SSBO_FAST": "gpu/vk/vk_draw.cpp",
 }
 
 

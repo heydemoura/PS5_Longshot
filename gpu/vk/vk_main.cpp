@@ -26,6 +26,7 @@
 #include "vk_api.h"
 #include "../../host/launcher_startup.h"
 #include "vk_draw.h"
+#include "vk_texture.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
 #include "vk_new.h"
@@ -51,9 +52,11 @@
 #include "prepare_journal.h"   // (kExitEntryLimit: the journalled preparation's exit status for one entry past its limit)
 #include "vk_fps.h"
 #include "memory_priority.h"
+#include "part_adaptive_fast.h"
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
 #include "longshot_env.h"
 #endif
+#include "wb_cpu_words_fast.h"
 #include "longshot_no_gpu.h"   // (why Vulkan listed no GPU, where the PC says: pick_device)
 #include "switches.h"   // (the switches' table: what the run has set, said at the start)
 #ifndef _WIN32
@@ -158,11 +161,26 @@ std::string driver_text() {
 
 std::string device_name_text() { return std::string(dev.props.deviceName, strnlen(dev.props.deviceName, sizeof dev.props.deviceName)); }
 
+int part_adaptive_mode() {
+    static const int base = part_adaptive_fast::parse_part_adaptive_mode(getenv("RX_VK_PART_ADAPTIVE"));
+    const int v = host && host->ab_value ? host->ab_value("RX_VK_PART_ADAPTIVE", base) : base;
+    return std::clamp(v, 0, 2);
+}
+
 /// (longshot) Milliseconds on the steady clock: the log's last line and the preparation's watchdog
 int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 std::atomic<int> native_zstd_default{0};
+static int parse_wb_cpu_words_fast_env() {
+    return mkwvk::wb_cpu_words_fast::parse_mode_value(getenv("RX_VK_WB_CPU_WORDS_FAST"));
+}
+int wb_cpu_words_fast_mode() {
+    static const int env = parse_wb_cpu_words_fast_env();
+    // (HOS_AB=RX_VK_WB_CPU_WORDS_FAST=<v>: live per call, synchronized under cpu_words_mu)
+    const int v = host && host->ab_value ? host->ab_value("RX_VK_WB_CPU_WORDS_FAST", env) : env;
+    return std::clamp(v, 0, 2);
+}
 std::atomic<int64_t> last_log_ms{0};   // (when logf last wrote: the preparation's status line comes after a silence)
 static void vlogf(LogLevel level, const char* fmt, std::va_list a) {
     static const char* const tags[] = {"[error] ", "[warn] ", "", "[debug] ", "[trace] "};
@@ -519,11 +537,12 @@ bool create_device() {
     // (longshot, RX_VK_MEMORY_PRIORITY, off by default: memory_priority.h. The extension is asked for only with the switch on)
     if (memory_priority::parse(getenv("RX_VK_MEMORY_PRIORITY")).on) optional(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME, dev.memory_priority);
     optional(VK_EXT_IMAGE_2D_VIEW_OF_3D_EXTENSION_NAME, dev.view_2d_of_3d);
-    // (longshot) on by default: with a marker before each draw and dispatch the device has not been lost (five
-    // runs); without them it was, every run, shortly after OoT's first gameplay frames (nvlddmkm event 153; the
-    // extension alone, RX_VK_CHECKPOINTS=ext, did not keep it). The race they hide is not found yet.
-    // RX_VK_CHECKPOINTS=0: off
-    if (!getenv("RX_VK_CHECKPOINTS") || strcmp(getenv("RX_VK_CHECKPOINTS"), "0") != 0)
+    // (longshot) off by default: a marker before each draw and dispatch costs recording time on every draw (an A/B on
+    // an RTX 3090 at 1080p, Hyrule Field: +8 % fps with them off, within the runs' spread). They once kept the device from being lost on
+    // NVIDIA Windows (nvlddmkm event 153, every run without them; the extension alone, RX_VK_CHECKPOINTS=ext, did not
+    // keep it): the race they hide is not found yet, so a device lost there is the thing to look for first.
+    // RX_VK_CHECKPOINTS=1 (or ext: the extension alone): on
+    if (const char* c = getenv("RX_VK_CHECKPOINTS"); c && strcmp(c, "0") != 0)
         optional(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME, dev.checkpoints);
     // (asked for only: a marker written twice a draw, where the NV ones are not there to hide a race)
     if (const char* c = getenv("RX_VK_CHECKPOINTS"); !dev.checkpoints && c && strcmp(c, "0") != 0 && strcmp(c, "ext") != 0)
@@ -2264,6 +2283,10 @@ void mkwvk_close_asked(void) {
     module_ids_flush();
     page_table_census_log("close");   // (the guest pools the page table cannot reach: how many came, vk_memory.cpp)
     page_table_check_close();         // (RX_VK_GP_TABLE: its bindings covered, and with =2 the loads checked, vk_draw.cpp)
+    texture_btree_fast_close();       // (RX_VK_TEX_BTREE_GET_FAST=check: parity summary, vk_texture.cpp)
+    part_adaptive_close();            // (RX_VK_PART_ADAPTIVE=check summary, vk_replay.cpp)
+    cpu_words_fast_close();           // (RX_VK_WB_CPU_WORDS_FAST: =check summary if any checks ran, vk_memory.cpp)
+    pipe_fast_close();                // (RX_VK_PIPE_FAST: pipeline L1 cache summary and check counts, vk_draw.cpp)
     present_probe_close();            // (RX_VK_PRESENT_PROBE: its lines queued written, its file flushed and closed, vk_replay.cpp)
     import_stats_log("close");        // (guest-memory imports made, refused by the driver, held after a refusal: vk_memory.cpp)
     fsr4_close();             // (AMD FSR 4's tuned layers: their background builds stopped first, what they made then saved below)

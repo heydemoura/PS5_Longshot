@@ -79,6 +79,7 @@ struct Texture {
     uint64_t first_written = 0;    // (the frame its GPU contents began: written in that frame alone, a table the game baked)
     uint64_t written_back_for = 0; // (the last_written its texels went into guest memory for: drawn_writeback.h)
     bool writeback_noted = false;  // (in the list of textures waiting for that)
+    bool retiring = false;         // (evicted, its write-back's copies on the GPU: evict_retire.h; still found and used as any)
     uint64_t written_back_hash = 0; // (its memory's hash after that write-back: still its own texels there, or the CPU's since)
     uint64_t verify_hash = 0;      // (RX_VK_VERIFY_DIM: its guest memory's hash when last uploaded)
     uint64_t blocks_hash = 0;      // (longshot) decoded ASTC: its blocks' hash at its last whole upload, 0 when unknown (astc_reuse.h)
@@ -86,6 +87,7 @@ struct Texture {
     bool reuse_retire = false;     // (its image served one: it goes at the next texture_frame unless used again first)
     uint32_t checked_epoch = 0;
     uint64_t last_frame = 0;  // the present it was last used in (the cache's age)
+    std::atomic<uint8_t> sieve_visited{0}; // (longshot) SIEVE (NSDI 2024) revisited bit: atomic for parallel recording fast path
     uint64_t first_render_frame = 0;   // the present it was first rendered into in (0: never)
     uint64_t last_value = 0;  // the timeline value of the last submission that used it
     uint64_t bytes = 0;       // device memory it holds (the texels', or a sparse image's chunks)
@@ -120,6 +122,9 @@ void texture_resident_flush(Texture* tex);
 void texture_begin_recording(VkCommandBuffer upload_cmd, uint64_t value);
 /// true when anything was recorded into the upload command buffer since texture_begin_recording
 bool texture_uploads_recorded();
+/// (longshot) Before an upload command buffer ends mid-recording (replay_flush_upload): the texel route's pending BC3 group is
+/// recorded into it, so none is left for a command buffer that is no longer recording
+void texture_upload_chunk_ending();
 /// The recording's upload command buffer, to record into (its first use orders it after the work before)
 VkCommandBuffer upload_command_buffer();
 /// A copy of an RGBA8 region (decoded ASTC kept as RGBA8) into a texture kept as BC3: through the encoder
@@ -232,6 +237,8 @@ void texture_frame(uint64_t completed_value);
 /// (longshot, #1879: vk_replay.cpp submit_give_back, any thread) The driver refused a submit for want of memory: the next
 /// texture_frame frees every idle staging arena and the reaper's whole queue
 void texture_memory_refused();
+/// (RX_VK_TEX_BTREE_GET_FAST=check) Logs the dual-shadow parity summary when the window closes.
+void texture_btree_fast_close();
 void texture_released(const nvn_tex* t);
 /// (diagnostics: what guest memory holds of a texture's storage now, level by level, logged)
 void texture_log_guest(const Texture* t);

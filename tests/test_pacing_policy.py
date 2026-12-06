@@ -42,6 +42,8 @@ enum GamePhase { GAME_PHASE_ACQUIRE = 0 };   // (game/phases.h: the frame phases
 void game_phase_run(GamePhase, uint64_t) {}
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 int hos_ini_option(const char*, int fallback) { return fallback; }
+int hos_ab_value(const char*, int normal) { return normal; }   // (host/hos.h: no HOS_AB run here)
+static void realtime_step(int64_t now);   // (nn_vi.c's, cut in below: the display queue's step calls it)
 bool per_frame = false;
 int rx_option(int id, int fallback) {
     if (id == HOS_OPT_FPS_CAP) return opts.fps_cap;

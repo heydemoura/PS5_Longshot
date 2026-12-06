@@ -261,6 +261,10 @@ static const uint8_t* guest_bytes(uint64_t, uint64_t n, std::vector<uint8_t>& sc
 }
 static void flush_mapped_range(VmaAllocation, uint64_t, uint64_t) {}
 static bool astc_ready() { return true; }
+static VkPipeline astc_pipe_for(uint32_t, uint32_t) { return astc_pipe; }   // (the decoder a footprint: one pipeline here)
+static bool bc3t_ready() { return false; }   // (the texel route: off here, the image route's chunks are what is checked)
+template<class... A> static bool upload_texel_route(A&&...) { return false; }
+void bc3_group_flush() {}
 static bool bc_scratch_layout(VkCommandBuffer cmd, bool) {
     if (cmd != active_cb) fail("bc_scratch_layout on inactive command buffer");
     return true;
@@ -377,13 +381,13 @@ static void vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer, VkImage dst, i
     last_barrier_cmd = VK_NULL_HANDLE;
 }
 
-bool replay_flush_upload(VkCommandBuffer cur);
+bool replay_flush_upload(VkCommandBuffer& cur);
 
 /* UPLOAD_STATE */
 /* HOOKS */
 /* PRODUCTION */
 
-bool replay_flush_upload(VkCommandBuffer cur) {
+bool replay_flush_upload(VkCommandBuffer& cur) {
     if (cur != active_cb) fail("replay_flush_upload handed stale command buffer");
     if (!up_used) fail("replay_flush_upload called with up_used == false");
     flushes++;
@@ -392,6 +396,9 @@ bool replay_flush_upload(VkCommandBuffer cur) {
     submits.push_back(cur_submit);
     bound_pipe = VK_NULL_HANDLE;
     bound_astc_view = VK_NULL_HANDLE;
+    cb_pool.push_back({(int)cb_pool.size() + 1});
+    active_cb = &cb_pool.back();
+    cur = active_cb;
     cur_submit = {active_cb, 0, 0, 0, 0, 0};
     return true;
 }

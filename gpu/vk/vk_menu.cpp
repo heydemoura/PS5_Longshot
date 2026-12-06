@@ -50,6 +50,7 @@
 #include "fg_by.h"         // (PS5: the row's two more values)
 #include "vk_bug_report.h"   // (the Gameplay tab's Bug report: what it writes, and how)
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
+#include "../../host/fullscreen_style.h"   // (the Fullscreen row: how the framed fullscreen window is told from a window)
 #include "../../host/audio_output_devices.h"
 #include "monitor_choice.h"
 #include "menu/controller.h"   // (the host's report of what plays the controller, which Test vibration shows: #1633)
@@ -4660,7 +4661,13 @@ void fullscreen_tick() {
         return;
     }
     if (settle > 0) { settle--; return; }
-    const int now = !(GetWindowLongA(main_window, GWL_STYLE) & WS_CAPTION);
+    // (HOS_FULLSCREEN_FRAMED's fullscreen window keeps its caption's style: the host marks it, host/fullscreen_style.h)
+#ifdef _WIN32
+    const bool framed = GetPropA(main_window, HOS_FS_FRAMED_PROP) != nullptr;
+#else
+    const bool framed = false;   // (the switch is Windows' window code's: host/display.c)
+#endif
+    const int now = hos_fullscreen_shown(GetWindowLongA(main_window, GWL_STYLE), WS_CAPTION, framed);
     if (now != applied) {
         opts.fullscreen = applied = now;
         menu_refresh = true;
@@ -4760,6 +4767,13 @@ bool fps_take(int64_t now, int64_t shown, int64_t game, int64_t* next, int64_t* 
 // (the game's) and the control bridge's menu_setting and menu_setting_set (its own thread). Recursive: a setter reached from
 // inside menu_tick's frame on the same thread does not lock itself out
 std::recursive_mutex menu_mu;
+
+/// (PS5 tree) Whether the render size steps by itself in play: the Resolution mode at Auto, where the upscale governor
+/// (menu_upscale_gov_tick) walks its ladder. The official tree's is its Render resolution = Auto row (the host's DRS)
+bool menu_render_resolution_auto() {
+    std::lock_guard lk(menu_mu);
+    return opts.mode_auto != 0;
+}
 
 // The native window was rebuilt after Yes. The next valid stock frame supplies the running size.
 static void menu_output_rebuilt(uint32_t width, uint32_t height) {

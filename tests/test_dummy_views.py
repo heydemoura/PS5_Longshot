@@ -24,6 +24,8 @@ FIXTURE = r'''
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <cstdlib>
+#include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: build_descriptors marks the images bind_descriptors refuses)
+namespace draw_overhead_lean = mkwvk::draw_overhead_lean;
 typedef struct VmaAllocation_T* VmaAllocation;
 struct { VkDevice device = (VkDevice)1; bool null_descriptor = false; VkPhysicalDeviceFeatures features{}; } dev;
 struct Texture;
@@ -89,7 +91,8 @@ def main():
         cpp, exe = Path(tmp) / 'fixture.cpp', Path(tmp) / 'fixture.exe'
         cpp.write_text(fixture, encoding='utf-8')
         subprocess.run([a.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers',
-                        '-Wno-unused-parameter', '-I' + str(a.headers), str(cpp), '-o', str(exe)], check=True)
+                        '-Wno-unused-parameter', '-I' + str(a.headers), '-I' + str(a.source / 'gpu' / 'vk'), str(cpp), '-o', str(exe)],
+                       check=True)
         for case in ['made', 'no-cube-array', 'null-descriptor', 'image-fails']:
             subprocess.run([str(exe), case], check=True, timeout=15)
 

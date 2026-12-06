@@ -46,6 +46,7 @@ FIXTURE = r"""
 #include <unordered_set>
 #include <vector>
 
+#include "sieve_evict.h"
 #include "evict_reason.h"
 
 // ---- a stub Vulkan: only what the code cut out calls ----
@@ -136,13 +137,23 @@ struct Texture {
     uint32_t id = 0, width = 64, height = 64, depth = 1, layers = 1;
     int nvn_format = 0x25;
     bool gpu_written = true, released = false, uploaded = true;
+    std::atomic<uint8_t> sieve_visited{0};
 };
+// (texture_frame's: the pass is the budget's, not a sweep, and a texture unused for so many presents is cold)
+static const bool sweep = false;
+static const uint64_t min_unused = 60;
 static uint64_t rec_value = 10, frame_no = 1000;
 static void logf(const char*, ...) {}
 static void full_barrier(VkCommandBuffer, const char* = nullptr) {}
 static void destroy_buffer(VkBuffer, VmaAllocation) {}
 static void watch_tex(const Texture*, const char*) {}
 static bool remade_log_on() { return false; }
+// (RX_VK_EVICT_WRITEBACK_WAIT=1: the eviction's write-backs waited for in the pass, the path these cases are about; the
+// other path's copies wait for nothing: evict_retire.h, tests/test_evict_retire.py)
+static bool evict_writeback_wait() { return true; }
+static bool retire_room(const Texture&) { return true; }
+static bool retire_record(Texture*, VkCommandBuffer&) { return false; }
+static void host_read_barrier(VkCommandBuffer) {}
 static uint64_t evicted_key(uint64_t gpu, uint32_t, uint32_t, uint32_t) { return gpu; }
 struct Evicted { uint64_t frame; bool rendered; };
 static std::mutex from_memory_mu, evicted_mu;
