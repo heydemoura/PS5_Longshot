@@ -224,6 +224,9 @@ double shader_translate_ms();
 /// (longshot) The time draws waited for a translation (program_pick's, in place; shader_translate_ms: every translation's,
 /// the jobs' behind the game included)
 double shader_translate_wait_ms();
+/// (longshot) The stages whose lowered words were let go after a pick found their program made (RX_VK_SLIM_CODES), the
+/// words, the programs read again for a new translation, and those whose stages were no longer the same
+void shader_codes_census(int64_t* slimmed, int64_t* words, int64_t* reread, int64_t* changed);
 void program_released(const nvn_prog* p);
 /// (longshot) A guest program as the game makes it (nvnProgramSetShaders), before any draw (vk_programs.cpp): its stages' code keys
 /// as Program::codes has them (vertex or mesh, fragment, task, the header-only stage; a compute program's stage in codes[0]),

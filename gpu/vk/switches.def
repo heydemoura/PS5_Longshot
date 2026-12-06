@@ -753,6 +753,7 @@ SW(RX_VK_SIM_TURF_POOLS, kill, bool, "on: simulated turf's blade list and both r
 SW(RX_VK_SKIP_CODE, attempt, string, "unset: nothing left out", "Leaves out the draws of every program that has a stage with the listed native code key prefixes.")
 SW(RX_VK_SKIP_FILE, diag, string, "no draws left out", "Names a file of hex program keys whose draws are left out, re-read as it changes, for bisecting in one run.")
 SW(RX_VK_SKIP_PROG, diag, string, "unset: program 53509044401d78d2's draws are left out while its targets have no view", "Leaves out the draws and dispatches of programs matching the key prefixes; - leaves out none.")
+SW(RX_VK_SLIM_CODES, hw, bool, "on on the console, off elsewhere", "1 lets a stage's lowered words go once a pick finds its program made (read again from the game's memory before a new translation of the same serial); 0 keeps them for the session.")
 SW(RX_VK_SLOW_DESC, diag, bool, "off: the clock is not read", "Logs descriptor builds that take over 2 ms, 40 times.")
 SW(RX_VK_SLOW_DISPATCH, diag, bool, "off: the clock is not read", "Logs compute dispatches that take over 2 ms, 60 times, with where the time went.")
 SW(RX_VK_SLOW_LOG, diag, int, "off (0)", "Logs the replay's times for each frame that took longer than this many ms.")
