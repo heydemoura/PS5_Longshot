@@ -107,6 +107,8 @@ struct ProgramCensus {
 extern ProgramCensus census;
 /// One line of the census (every 600 presents with RX_VK_LOG_PROGRAM_LIFE=1, and when the window closes)
 void programs_census_log(const char* when);
+/// (longshot) The idle modules' rule (program_cache_drop_idle) for the programs read and not asked for yet: how many let go
+size_t programs_load_drop_idle();
 bool programs_life_on();   // (RX_VK_LOG_PROGRAM_LIFE=1)
 /// (descriptor_array_census.h) A program's stages counted in the census of indexed descriptor arrays, once each, whatever its
 /// variants: where the program cache sees it (vk_progcache.cpp: saved when translated, or read). Those near a limit are named

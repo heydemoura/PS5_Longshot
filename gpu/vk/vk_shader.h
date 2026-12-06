@@ -28,9 +28,10 @@ struct Stage {
     // the translator's stamp: a change there translates every player's programs again
     mutable uint32_t phis = 0;
     mutable uint32_t calls = 0;   // (longshot) its OpFunctionCall instructions, noted with the phis (fallback_size_policy.h)
-    // (longshot) where its SPIR-V is in longshot_programs.bin, and how many words (0: compressed or translated in this run, so
-    // its module stays): once precompile_run has built its pipelines, its module can be let go on Linux and made again from the
-    // file if play ever builds a new pipeline state variant for this program
+    // (longshot) where its SPIR-V is in longshot_programs.bin, and how many words (0: translated in this run, so its module
+    // stays): once its noted pipelines are built, its module can be let go and made again from the file if play ever builds a
+    // new pipeline state variant for this program. From the compressed cache code_at is negative: -(the code's offset in
+    // the unpacked record) - 1, the record at record_at
     int64_t code_at = 0;
     uint64_t code_words = 0;
     // (longshot) its SPIR-V's hash in the shader store (spirv_pack.h), when code_at is a place there: read only with it
@@ -100,6 +101,9 @@ struct Program {
     };
     std::vector<Answer> answers;
     uint64_t variant = 0;   // (a hash of the answers: key alone names all the variants of these stages)
+    // (longshot: nothing is added here for program_cache_drop_idle. This struct's size is part of the translator's stamp
+    // (translator_stamp, vk_shader.cpp), and a field more makes every player's program cache another translator's: two
+    // fields here emptied one, 2026-11-21. Its pins and times are in a table beside it, vk_progcache.cpp module_remake)
     mutable std::atomic<int64_t> wm_sig{-1};   // (longshot: what its write masks are made from, vk_draw.cpp program_wm_sig; -1: not asked yet)
     // (longshot) how many buffer, image and texel view descriptors its stages have, packed (draw_key.h desc_counts_pack); ~0: not counted yet
     mutable std::atomic<uint64_t> desc_counts{~0ull};
@@ -187,6 +191,25 @@ void program_cache_note_built(const Program& p);
 /// (longshot) p's graphics modules were let go (program_cache_drop_modules) and not made again yet: no pipeline is built from it
 /// until program_cache_complete_graphics has made them
 bool program_modules_dropped(const Program& p);
+/// (longshot) RX_VK_DROP_IDLE_MODULES_S: the seconds after which a graphics program read from the cache, with no pipeline build
+/// asking for its modules, lets them go in play (30 on the console; 0, off, elsewhere and when set to 0)
+uint32_t drop_idle_modules_s();
+/// (longshot) A pipeline build reads p's modules from here to program_modules_unpin: program_cache_drop_idle leaves them.
+/// false: they were let go (program_modules_dropped), nothing is pinned and nothing is to be built from p
+bool program_modules_pin(const Program& p);
+void program_modules_unpin(const Program& p);
+/// (longshot) One program of program_cache_drop_idle's walk: its graphics modules let go where none reads them now and the
+/// last build that asked for them (or, with none yet, the walk's first sight of the program) was idle_s seconds or more
+/// before now_s; as program_cache_drop_loaded otherwise
+/// (made again by program_cache_complete_graphics). Returns the modules destroyed
+size_t program_cache_drop_idle_one(Program& p, uint32_t now_s, uint32_t idle_s);
+/// (longshot) The walk, from the presenting thread every few seconds of play: every ready program's (shader_mu tried, not
+/// waited for). In a session of 32 minutes on a PS5 Pro (2026-11-21) the modules of programs read as the game first drew
+/// with them (program_pick) held 202 MiB of the title's heap, 4 MiB more a minute. Returns the modules destroyed
+size_t program_cache_drop_idle();
+int64_t program_cache_idle_dropped();
+/// (longshot) The shader modules alive in the programs' lists, as program_cache_drop_idle last counted them
+void program_cache_modules_alive(int64_t* graphics, int64_t* compute);
 /// (longshot) Every kept graphics and mesh program's key, in the file's order, no record read; *loaded: the variants in memory already
 std::vector<uint64_t> program_cache_keys(std::vector<Program*>* loaded);
 const Program* program_find(uint64_t key, uint64_t variant);

@@ -3392,7 +3392,17 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
 #ifdef TRACY_ENABLE
     HT_SCOPE("build_graphics (pipeline)");
 #endif
-    if (at.n < 0 || at.n > 8 || program_modules_dropped(p)) return VK_NULL_HANDLE;   // (longshot: at most 8 colour targets)
+    if (at.n < 0 || at.n > 8) return VK_NULL_HANDLE;   // (longshot: at most 8 colour targets)
+    // (longshot) the program's modules are read from here to the driver's answer: pinned, so the walk that lets idle
+    // programs' modules go in play (program_cache_drop_idle) leaves them. Let go already: nothing is built, as before
+    struct ModulesPin {
+        const Program& p;
+        const bool held;
+        ~ModulesPin() {
+            if (held) program_modules_unpin(p);
+        }
+    } const modules_pin{p, program_modules_pin(p)};
+    if (!modules_pin.held) return VK_NULL_HANDLE;
     const Shader::Info& vs = *vertex_info(p);
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<VkPipelineShaderStageCreateInfo> stages;
