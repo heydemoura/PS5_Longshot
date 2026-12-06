@@ -34,6 +34,7 @@
 #include <sys/stat.h>
 #include "vk_menu.h"
 #include "fg_by.h"
+#include "mem_first.h"
 #include "vk_present_rect.h"
 #include "crt_policy.h"
 #include "vk_gprof.h"
@@ -1531,8 +1532,11 @@ bool framegen_wanted(int menu_value, int allow) {
 /// the replay thread. The line is the textures' reserve (vk_texture.cpp ps5_tex_reserve); RX_VK_FG_AUTO_ROOM_MB=<n> is
 /// another and RX_VK_FG_LEVEL_CYCLE=<seconds> goes through the steps by the clock, both for a test
 static void memory_level_tick() {
-    static const uint64_t line =
-        getenv("RX_VK_FG_AUTO_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_FG_AUTO_ROOM_MB")) << 20 : ps5_tex_reserve();
+    // (RX_VK_FG_AUTO_ROOM_MB is the line itself, for a test; without it the reserve, or twice it when frame generation is
+    // the one to give way first: the menu's row, read each time)
+    static const uint64_t set = getenv("RX_VK_FG_AUTO_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_FG_AUTO_ROOM_MB")) << 20 : 0;
+    static const uint64_t reserve = ps5_tex_reserve();
+    const uint64_t line = set ? set : mem_first::fg_line(opts.memory_first, reserve);
     static const int64_t cycle =
         getenv("RX_VK_FG_LEVEL_CYCLE") ? (int64_t)atoi(getenv("RX_VK_FG_LEVEL_CYCLE")) * 1000000000 : 0;
     static int64_t cycle_next = 0;

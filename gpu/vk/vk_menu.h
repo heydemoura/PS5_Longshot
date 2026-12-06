@@ -17,6 +17,8 @@ struct Options {
 #else
     int framegen = 0;
 #endif
+    int memory_first = 0;   // (PS5: what gives way first as the free memory runs short, mem_first.h: 0 the textures, 1
+                            // frame generation)
 #ifdef __PROSPERO__
     int framegen_by = 3;  // (fg_by::kDefault: PS5_MihawkGen's network)
 #else

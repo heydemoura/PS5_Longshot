@@ -13,9 +13,18 @@
 #include <cstdio>
 #include <string>
 
+#ifdef __PROSPERO__
+#include "mem_first.h"   // (PS5: the When memory runs short row)
+#endif
+
 namespace mkwvk {
 
 namespace {
+#ifdef __PROSPERO__
+const char* tx_memory_first(int v) {
+    return v == mem_first::kFramegen ? "Frame generation first" : "Textures first";
+}
+#endif
 const char* tx_robust(int v) {
     static const char* t[] = {"Auto", "Off", "On"};
     return (unsigned)v < 3 ? t[v] : t[0];
@@ -51,7 +60,17 @@ MENU_MODULE(gpu) {
               .restart = true,
               .preset_exempt = true,
               .text = MENU_HOOK([](int v) { return std::string(tx_gpu(v)); }),
-              .hint = hn_gpu});
+              .hint = hn_gpu})
+#ifdef __PROSPERO__   // (the console's memory is one pool for the game, the textures and the frames made: mem_first.h)
+        .row({.key = "when_memory_runs_short",
+              .label = "When memory runs short",
+              .help = "What gives way first as the console's free memory runs short: the sharpness of new textures, or frame generation (the built-in one first, then off). The other follows if memory keeps falling. Changes at once.",
+              .value = &opts.memory_first,
+              .lo = 0, .hi = 1,
+              .preset_exempt = true,
+              .text = MENU_HOOK([](int v) { return std::string(tx_memory_first(v)); })})
+#endif
+        ;
     menu::tab("debug")
         .row({.key = "robust_buffers",
               .label = "Robust buffers",

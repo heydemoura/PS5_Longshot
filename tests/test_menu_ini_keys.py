@@ -151,6 +151,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "present_queue": "&opts.present_queue",
     "quality_preset": "&opts.preset",
     "mode_auto": "&opts.mode_auto",   # (PS5: Auto resolution (by the load), menu/upscale_auto_ps5.cpp)
+    "when_memory_runs_short": "&opts.memory_first",   # (the console's row, menu/gpu.cpp under __PROSPERO__)
     "queue_submits_line": "&opts.fps_dev_show[9]",
     "render_passes_line": "&opts.fps_dev_show[4]",
     "reshade_preset": "&opts.reshade",

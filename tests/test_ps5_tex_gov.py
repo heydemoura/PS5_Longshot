@@ -48,9 +48,9 @@ def main():
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", "-I", str(ROOT / "gpu" / "vk"), str(src)], check=True)
     tex = (ROOT / "gpu" / "vk" / "vk_texture.cpp").read_text(encoding="utf-8")
     checks = [
-        ("const uint32_t cap = gov ? ps5_gov_cap() : room < reserve / 2 ? 32 : 128;" in tex, "a new texture's cap is not the governor's with RX_VK_TEX_GOV, the line's without"),
+        ("const uint32_t cap = ps5_gov_on() ? ps5_gov_cap() : tex_press::cap(room, reserve);" in tex, "a new texture's cap is not the governor's with RX_VK_TEX_GOV, the steps' without"),
         ("x.pressed_cap = (uint16_t)cap;" in tex, "a texture made small does not keep the cap it was made under"),
-        ("gov && !tex_gov::larger(gov_cap, tex->pressed_cap)" in tex, "the governor makes a texture again at the cap it already has"),
+        ("!tex_press::larger(back, tex->pressed_cap)" in tex, "the governor makes a texture again at the cap it already has"),
         ("hos_ps5_direct_room() < ps5_gov_low()" in tex, "the loaded textures are made smaller on the forecast alone"),
     ]
     bad = [why for ok, why in checks if not ok]

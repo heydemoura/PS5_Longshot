@@ -85,6 +85,8 @@
 #include "cxx_escape.h"   // (fork_join: a helper that cannot be started at the commit limit leaves its part to the caller)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 #include "tex_gov.h"   // (PS5: the textures' governor, RX_VK_TEX_GOV)
+#include "tex_press.h"   // (PS5: the textures' steps by the memory left)
+#include "mem_first.h"   // (PS5: the When memory runs short row)
 
 #ifdef __PROSPERO__
 extern "C" uint64_t hos_ps5_direct_room(void);   // (host/ps5/win32_ps5.c: the title's free direct memory in all)
@@ -95,13 +97,31 @@ namespace mkwvk {
 // (PS5) The game's memory, the renderer's and the textures share the title's 13.2 GB, and a request of the game's that fails
 // ends the title: it writes to the page it did not get (Hyrule Castle Town on arrival, twice in three runs, and after a while
 // of play). So the last HOS_PS5_TEX_RESERVE_MB of free memory (1024) are the game's: below that a decoded ASTC texture, the
-// renderer's largest kind and the only one a level may be left out of, is made at 128 texels at most (32 below half of it),
-// and evict_textures makes it again at its own size once more than the reserve and a quarter is free.
+// renderer's largest kind and the only one a level may be left out of, is made small in steps from twice the reserve down (tex_press.h:
+// 512, 256, 128, 32), and evict_textures makes it again a step at a time as memory comes back.
 uint64_t ps5_tex_reserve() {   // (vk_vma.cpp asks too)
     static const uint64_t v = (uint64_t)(getenv("HOS_PS5_TEX_RESERVE_MB") ? atoi(getenv("HOS_PS5_TEX_RESERVE_MB")) : 1024) << 20;
     return v;
 }
 static std::atomic<uint64_t> ps5_pressed_n{0}, ps5_restored_n{0};
+// (tex_press.h) The line of the textures' steps: the reserve, or RX_VK_TEX_PRESS_ROOM_MB=<n> for a test. And the memory
+// the steps go by: what is free, or with RX_VK_TEX_PRESS_CYCLE=<seconds> a round of all the steps by the clock (own size,
+// 512, 256, 128 and back up), to see the textures shrink and come back on a console with memory to spare
+static uint64_t ps5_press_line() {
+    // (RX_VK_TEX_PRESS_ROOM_MB is the line itself, for a test; without it the reserve, or half of it when frame generation
+    // is the one to give way first: the menu's row, read each time)
+    static const uint64_t set = getenv("RX_VK_TEX_PRESS_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_TEX_PRESS_ROOM_MB")) << 20 : 0;
+    static const uint64_t reserve = ps5_tex_reserve();
+    return set ? set : mem_first::tex_line(opts.memory_first, reserve);
+}
+static uint64_t ps5_press_room() {
+    static const int cycle = getenv("RX_VK_TEX_PRESS_CYCLE") ? std::max(1, atoi(getenv("RX_VK_TEX_PRESS_CYCLE"))) : 0;
+    if (!cycle) return hos_ps5_direct_room();
+    static const auto t0 = std::chrono::steady_clock::now();
+    static const unsigned eighths[] = {24, 14, 10, 6, 10, 14};   // (of the line: own size, 512, 256, 128, 256, 512)
+    const auto s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count();
+    return ps5_press_line() / 8 * eighths[(s / cycle) % 6];
+}
 // (tex_gov.h, RX_VK_TEX_GOV=1) the governor's state: the memory free is read at most every 100 ms and its fall is taken
 // over the last second (ten readings back: over 100 ms the game's own taking and giving back reads as 600 MiB/s)
 static bool ps5_gov_on() {
@@ -3063,19 +3083,19 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
             x.skip++;
 #ifdef __PROSPERO__
         if (astc && !x.sparse) {   // (memory short: small for now, ps5_tex_reserve)
-            const uint64_t room = hos_ps5_direct_room(), reserve = ps5_tex_reserve();
-            // (the governor's cap, RX_VK_TEX_GOV, or the line: 128 under the reserve, 32 under half of it)
-            const bool gov = ps5_gov_on();
-            const uint32_t cap = gov ? ps5_gov_cap() : room < reserve / 2 ? 32 : 128;
-            const bool press = gov ? cap != 0 : room < reserve;
-            while (press && x.skip + 1 < x.levels && (std::max(x.width, x.height) >> x.skip) > cap) x.skip++, x.pressed = true;
+            const uint64_t room = ps5_press_room(), reserve = ps5_press_line();
+            // (the governor's cap, RX_VK_TEX_GOV, or the steps from two reserves down: tex_press.h)
+            const uint32_t cap = ps5_gov_on() ? ps5_gov_cap() : tex_press::cap(room, reserve);
+            while (cap && x.skip + 1 < x.levels && (std::max(x.width, x.height) >> x.skip) > cap) x.skip++, x.pressed = true;
             if (x.pressed) {
                 x.pressed_cap = (uint16_t)cap;
                 const uint64_t n = ++ps5_pressed_n;
-                if (n <= 5 || n % 200 == 0)
+                static std::atomic<uint32_t> cap_was{0};   // (a line at each change of step too)
+                if (n <= 5 || n % 200 == 0 || cap != cap_was.load(std::memory_order_relaxed))
                     logf("vk: memory short (%llu MB free, %llu kept for the game): ASTC textures made at %u texels at most for now "
-                         "(%llu so far, %llu made again at their own size)", (unsigned long long)(room >> 20),
+                         "(%llu so far, %llu made again larger)", (unsigned long long)(room >> 20),
                          (unsigned long long)(reserve >> 20), cap, (unsigned long long)n, (unsigned long long)ps5_restored_n.load());
+                cap_was.store(cap, std::memory_order_relaxed);
             }
         }
 #endif
@@ -6786,18 +6806,19 @@ void texture_frame(uint64_t completed) {
         }
     }
 #ifdef __PROSPERO__
-    // (PS5) the textures made small while memory was short, made again at their own size while more than the reserve and a
-    // quarter is free (ps5_tex_reserve): the most recently used first, two every ten presents. Not one the game has finalized
-    // (its memory may hold something else by now), one the GPU wrote, or one recorded work may still read
-    // (with the governor: once its cap is above the one a texture was made under, six a pass)
+    // (PS5) the textures made small while memory was short, made again larger once the cap for the memory left is above the
+    // one they were made under (tex_press.h: a step at a time, a quarter of the reserve past each line; with the governor,
+    // its cap): the most recently used first, six a pass. Not one the game has finalized (its memory may hold something
+    // else by now), one the GPU wrote, or one recorded work may still read
     const bool gov = ps5_gov_on();
     const uint32_t gov_cap = gov ? ps5_gov_cap() : 0;
-    if (gov ? gov_cap != 32 && gov_cap != 128 : hos_ps5_direct_room() > ps5_tex_reserve() / 4 * 5) {
+    const uint32_t back = gov ? gov_cap : tex_press::cap_back(ps5_press_room(), ps5_press_line());
+    if (back != 32 && back != 128) {
         int n = 0;
-        for (auto it = order.rbegin(); it != order.rend() && n < (gov ? 6 : 2); ++it) {
+        for (auto it = order.rbegin(); it != order.rend() && n < 6; ++it) {
             Texture* tex = it->second;
             if (!tex->pressed || tex->gpu_written || tex->released || tex->last_value > completed) continue;
-            if (gov && !tex_gov::larger(gov_cap, tex->pressed_cap)) continue;
+            if (!tex_press::larger(back, tex->pressed_cap)) continue;
             if (std::any_of(evict.begin(), evict.end(), [&](const Evict& e) { return e.tex == tex; })) continue;
             evict.push_back({tex, false, false, false});
             n++, ps5_restored_n++;
