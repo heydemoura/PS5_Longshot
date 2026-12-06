@@ -1385,6 +1385,7 @@ static uint64_t zero_units_now(uint64_t *ahead) {
 }
 
 /* ---- HOS_PS5_CPU=1: the whole process's CPU use every 5 s (every thread, the ones the sampler cannot see too) ---- */
+static int heap_sampled;   /* (HOS_PS5_HEAP_SAMPLE_KB: the platform heap records who asked for a block in each so many KiB) */
 #include <sys/resource.h>
 static void *cpu_meter(void *unused) {
     (void)unused;
@@ -1416,7 +1417,11 @@ static void *cpu_meter(void *unused) {
             pthread_mutex_lock(&window_lock);
             const uint64_t kept = (uint64_t)free_count * UNIT, ahead = (uint64_t)(block_end - block_next);
             pthread_mutex_unlock(&window_lock);
-            if (getenv("HOS_PS5_ZERO_SCAN")) {
+            /* (HOS_PS5_ZERO_SCAN=<n>: every n of the meter's 5 s, for a session of play: the read holds the window's lock
+               64 MiB at a time, about 190 ms in all with 5.5 GiB backed) */
+            static int zero_tick;
+            const char *zero_scan = getenv("HOS_PS5_ZERO_SCAN");
+            if (zero_scan && zero_tick++ % (atoi(zero_scan) > 1 ? atoi(zero_scan) : 1) == 0) {
                 const double z0 = now_ms();
                 uint64_t ahead = 0;
                 const uint64_t zero = zero_units_now(&ahead);
@@ -1459,14 +1464,49 @@ static void *cpu_meter(void *unused) {
                 (unsigned long long)(committed_bytes >> 20), (unsigned long long)(heap.mapped_bytes >> 20),
                 (unsigned long long)(heap.peak_bytes >> 20), (long long)(stack_bytes >> 20), (long long)stack_count,
                 (long long)(sceKernelGetDirectMemorySize() >> 20), (unsigned long long)(largest >> 20));
+#ifdef PS5_HEAP_SAMPLE   /* (HOS_PS5_HEAP_SAMPLE_KB=<n>: who holds the heap's blocks, the largest stacks every 30 s) */
+        static int sample_tick;
+        if (heap_sampled && ++sample_tick % 6 == 0) {
+            static struct ps5_heap_sample_group groups[32];
+            struct ps5_heap_sample_totals totals;
+            const unsigned got = ps5_heap_sample_groups(groups, 32, &totals);
+            fprintf(stderr, "[ps5] heap sample: %llu MiB live in %u records of %u stacks at %u s (one each %llu KiB; %llu not "
+                    "recorded); ps5_heap_malloc is at %p\n", (unsigned long long)(totals.bytes >> 20), totals.samples,
+                    totals.groups, totals.seconds, (unsigned long long)(totals.every >> 10), totals.dropped,
+                    (void *)ps5_heap_malloc);
+            for (unsigned g = 0; g < got; g++) {
+                char line[512];
+                int n = 0;
+                for (unsigned i = 0; i < groups[g].depth && n < (int)sizeof line - 20; i++)
+                    n += snprintf(line + n, sizeof line - n, " %llx", (unsigned long long)groups[g].pcs[i]);
+                fprintf(stderr, "[ps5] heap sample %u at %u s: %llu KiB in %u, made from %u to %u s:%s\n", g + 1, totals.seconds,
+                        (unsigned long long)(groups[g].bytes >> 10), groups[g].samples, groups[g].first_second,
+                        groups[g].last_second, line);
+            }
+        }
+#endif
         before = now, t0 = t;
     }
     return NULL;
 }
 void hos_ps5_cpu_meter(void) {
+#ifdef PS5_HEAP_LARGE   /* (the platform heap serves blocks of 64 KiB or more from arenas of their own, so the small ones
+                           that stay do not hold the room of the large ones freed beside them: Sacred Meadow, 150 s, 558
+                           and 570 MiB mapped for 366 in use where one set of arenas has 780 and 808 for 363.
+                           HOS_PS5_HEAP_LARGE_KB=<n> is another size, 0 none) */
+    const char *large = getenv("HOS_PS5_HEAP_LARGE_KB");
+    const int large_kb = large ? atoi(large) : 64;
+    if (large_kb > 0) {
+        ps5_heap_large_from((size_t)large_kb << 10);
+        fprintf(stderr, "[ps5] heap: blocks of %d KiB or more are served from arenas of their own\n", large_kb);
+    }
+#endif
     const char *e = getenv("HOS_PS5_CPU");
     if (!e || *e != '1') return;
+#ifdef PS5_HEAP_SAMPLE
+    const char *s = getenv("HOS_PS5_HEAP_SAMPLE_KB");
+    if (s && atoi(s) > 0) heap_sampled = ps5_heap_sample_start((size_t)atoi(s) << 10);
+#endif
     pthread_t t;
     if (pthread_create(&t, NULL, cpu_meter, NULL) == 0) pthread_detach(t);
 }
-
