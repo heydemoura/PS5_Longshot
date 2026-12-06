@@ -1386,6 +1386,44 @@ static uint64_t zero_units_now(uint64_t *ahead) {
 
 /* ---- HOS_PS5_CPU=1: the whole process's CPU use every 5 s (every thread, the ones the sampler cannot see too) ---- */
 #include <sys/resource.h>
+static int frag_by_address(const void *a, const void *b) {
+    const int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    return x < y ? -1 : x > y;
+}
+/* (a test: HOS_PS5_TEST_FRAGMENT=<seconds>,<MiB>[,<KiB>]: that many seconds in, once, the free direct memory is left as
+   about <MiB> in ranges of <KiB> (1024), none next to another: everything free is taken in ranges of that size, and every
+   other one, by address, is given back until that much is free; the rest stays taken to the end. A pool in pieces
+   without the hours of play that leave one, for the driver's buffers made of pieces (radv_ps5_memory_alloc_small)) */
+static void frag_test_tick(void) {
+    static int done, ticks;
+    const char *e = done ? NULL : getenv("HOS_PS5_TEST_FRAGMENT");
+    unsigned secs = 0, mib = 0, kib = 1024;
+    if (!e || sscanf(e, "%u,%u,%u", &secs, &mib, &kib) < 2) return;
+    if (++ticks * 5 < (int)secs) return;
+    done = 1;
+    const uint64_t piece = ((uint64_t)(kib < 64 ? 64 : kib) << 10) & ~(UNIT - 1);
+    enum { CAP = 65536 };
+    int64_t *held = malloc(CAP * sizeof *held);
+    size_t n = 0, back = 0;
+    int64_t at = 0;
+    uint64_t before_pieces = 0;
+    const uint64_t before = direct_room_now(&before_pieces);
+    while (held && n < CAP &&
+           sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), piece, UNIT, DIRECT_TYPE, &at) == 0)
+        held[n++] = at;
+    if (n) qsort(held, n, sizeof *held, frag_by_address);
+    for (size_t i = 0; i + 1 < n && (uint64_t)back * piece < ((uint64_t)mib << 20); i += 2, back++)
+        sceKernelReleaseDirectMemory(held[i], piece);
+    uint64_t pieces = 0;
+    const uint64_t room = direct_room_now(&pieces);
+    size_t largest = 0;
+    sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), UNIT, &at, &largest);
+    fprintf(stderr, "[ps5] HOS_PS5_TEST_FRAGMENT: %llu MiB were free in %llu pieces; %zu ranges of %llu KiB taken, %zu given "
+            "back: %llu MiB free in %llu pieces, the largest %llu KiB\n", (unsigned long long)(before >> 20),
+            (unsigned long long)before_pieces, n, (unsigned long long)(piece >> 10), back, (unsigned long long)(room >> 20),
+            (unsigned long long)pieces, (unsigned long long)(largest >> 10));
+}
+
 static void *cpu_meter(void *unused) {
     (void)unused;
     if (getenv("HOS_PS5_ZERO_SCAN")) {
@@ -1399,6 +1437,7 @@ static void *cpu_meter(void *unused) {
     double t0 = now_ms();
     for (;;) {
         sceKernelUsleep(5000000);
+        frag_test_tick();
         struct rusage now;
         getrusage(RUSAGE_SELF, &now);
         const double t = now_ms();
@@ -1430,6 +1469,42 @@ static void *cpu_meter(void *unused) {
                     (unsigned long long)((total - room) >> 20), (unsigned long long)(room >> 20), (unsigned long long)pieces,
                     (unsigned long long)(__atomic_load_n(&radv_ps5_allocated_bytes, __ATOMIC_RELAXED) >> 20),
                     (unsigned long long)(kept >> 20), (unsigned long long)(ahead >> 20));
+            /* (a driver that makes of pieces the buffers the pool has no free range for, down to 64 KiB: PS5_Mesa's
+               radv_ps5_platform.c with radv_ps5_memory_alloc_small. Its own words go to a stderr the console does not keep,
+               so its counts are read here: said once, and again whenever one was made or refused since) */
+            extern uint64_t radv_ps5_pieces_stat[5] __attribute__((weak));
+            if (radv_ps5_pieces_stat) {
+                static uint64_t told = ~0ull;
+                const uint64_t made = __atomic_load_n(&radv_ps5_pieces_stat[0], __ATOMIC_RELAXED),
+                               refused = __atomic_load_n(&radv_ps5_pieces_stat[4], __ATOMIC_RELAXED);
+                if (made + refused != told) {
+                    told = made + refused;
+                    fprintf(stderr, "[ps5] driver buffers made of pieces: %llu so far (%llu of them of pieces under 2 MiB), "
+                            "%llu pieces and %llu MiB live; %llu asked of pieces and not made\n", (unsigned long long)made,
+                            (unsigned long long)__atomic_load_n(&radv_ps5_pieces_stat[3], __ATOMIC_RELAXED),
+                            (unsigned long long)__atomic_load_n(&radv_ps5_pieces_stat[1], __ATOMIC_RELAXED),
+                            (unsigned long long)(__atomic_load_n(&radv_ps5_pieces_stat[2], __ATOMIC_RELAXED) >> 20),
+                            (unsigned long long)refused);
+                }
+            }
+            /* (the driver's reserved ranges, its sparse resources: an unbound part is mapped to a 2 MiB block of zeros, each
+               mapping an entry of the process's map. The console stops mapping near 32 GiB and 17,000 entries (mkwmp-ps5's
+               Mario Kart World met both). Said once, and again when the most live at once grows by 256 MiB) */
+            extern uint64_t radv_ps5_vrange_stat[5] __attribute__((weak));
+            if (radv_ps5_vrange_stat) {
+                static uint64_t told = ~0ull;
+                const uint64_t peak = __atomic_load_n(&radv_ps5_vrange_stat[3], __ATOMIC_RELAXED);
+                if (told == ~0ull || peak >= told + (256ull << 20)) {
+                    told = peak;
+                    fprintf(stderr, "[ps5] driver sparse ranges: %llu reserved so far, %llu live of %llu MiB (the most at once "
+                            "%llu MiB), %llu mappings of the zero block so far\n",
+                            (unsigned long long)__atomic_load_n(&radv_ps5_vrange_stat[0], __ATOMIC_RELAXED),
+                            (unsigned long long)__atomic_load_n(&radv_ps5_vrange_stat[1], __ATOMIC_RELAXED),
+                            (unsigned long long)(__atomic_load_n(&radv_ps5_vrange_stat[2], __ATOMIC_RELAXED) >> 20),
+                            (unsigned long long)(peak >> 20),
+                            (unsigned long long)__atomic_load_n(&radv_ps5_vrange_stat[4], __ATOMIC_RELAXED));
+                }
+            }
             /* (a driver built with its buffers counted by purpose and size, for diagnosis: PS5_Mesa's radv_ps5_bo.c) */
             extern uint64_t radv_ps5_account_bytes[6][3] __attribute__((weak)), radv_ps5_account_count[6][3] __attribute__((weak));
             if (radv_ps5_account_bytes) {
