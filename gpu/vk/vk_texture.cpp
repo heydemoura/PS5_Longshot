@@ -3352,8 +3352,20 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
     di.pImageMemoryBarriers = &b;
     vkCmdPipelineBarrier2(cmd, &di);
     if (depth) {
-        const VkClearDepthStencilValue z{0.0f, 0};
-        vkCmdClearDepthStencilImage(cmd, x.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &b.subresourceRange);
+        // (longshot) A new depth image is not cleared as it is made: the transition out of UNDEFINED above already leaves the
+        // driver's hierarchical Z of it open (any depth). The clear to 0 here, a fast clear on AMD, left that hierarchical Z at 0
+        // for the frame that made the image, whatever the game then cleared and drew into it: every draw tested against it
+        // (less-or-equal) was rejected for that one frame, though the depth read back from it was right. OoT makes its
+        // transient targets again whenever its sky capture starts or stops, and the half-resolution clouds and fog are tested
+        // against one of them: the sky lost its clouds and the fog for one frame each time (7 frames in 3,572 of a walk over the
+        // field on a PS5 Pro, none with this, same frame rate; RADV_DEBUG=nohiz: none either). The game clears a target before
+        // it draws into it, and a depth image read before anything drew it is uploaded from its storage (upload_inner).
+        // RX_VK_DEPTH_INIT_CLEAR=1: cleared to 0 as before
+        static const bool init_clear = env_on("RX_VK_DEPTH_INIT_CLEAR");
+        if (init_clear) {
+            const VkClearDepthStencilValue z{0.0f, 0};
+            vkCmdClearDepthStencilImage(cmd, x.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &z, 1, &b.subresourceRange);
+        }
     } else if (!is_bc(x.format) && !is_astc(x.format)) {
         const VkClearColorValue z{};
         vkCmdClearColorImage(cmd, x.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &b.subresourceRange);

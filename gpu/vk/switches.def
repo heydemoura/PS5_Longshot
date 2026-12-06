@@ -369,6 +369,7 @@ SW(RX_VK_COND_ALWAYS, diag, bool, "off: render conditions are evaluated", "=1 (t
 SW(RX_VK_CPU_OVER_GPU, attempt, bool, "off: CPU writes are taken over GPU contents only for textures the GPU merely cleared", "Takes whole pages the CPU wrote after a GPU write over any GPU-written texture, not only cleared ones.")
 SW(RX_VK_DEAD_EVERY, tune, int, "1 present", "Sets how often, in presents, dead transient render targets are looked for.")
 SW(RX_VK_DEAD_MIN_UNUSED, tune, int, "1 present (3 before)", "Sets how many presents a dead transient render target must go unused before it is let go.")
+SW(RX_VK_DEPTH_INIT_CLEAR, kill, bool, "off: a new depth image is not cleared as it is made (the game clears a target before it draws into it)", "=1 clears it to depth 0 as it is made, as before: on AMD the image's hierarchical Z then rejects every less-or-equal draw for the frame that made it.")
 SW(RX_VK_DEPTH_ZERO, kill, bool, "on: a depth buffer read before the GPU drew it, its storage all zero, is cleared on the GPU", "=0: such a texture is unswizzled on the CPU, as before.")
 SW(RX_VK_DESC_POOL_DIV, tune, int, "1 (8192 sets, full-size pools)", "Makes each recording's descriptor pool an n-th (1 to 32) of its size, for the memory the driver keeps.")
 SW(RX_VK_DESC_POOL_GROW, kill, bool, "on: a recording slot's descriptor pool starts at half its size and is made whole for the recording after one that ran out of it", "=0 makes every pool whole, as before.")
