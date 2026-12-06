@@ -653,6 +653,7 @@ SW(RX_VK_OCC_FIXED, attempt, int, "unset: real queries; the fallback fixed value
 SW(RX_VK_OCC_LOG, diag, bool, "off", "Logs occlusion query statistics about every 5,000 reports.")
 SW(RX_VK_OCC_QUERIES, kill, int, "on (1) where the device can reset queries from the CPU", "=0 turns real occlusion queries off (every report reads 4096); =2 also counts runs with colour draws.")
 SW(RX_VK_OUTPUT_PREVIEW_TEST, diag, string, "off", "Exercise the output preview fallback with reservation, allocation, or no-frame.")
+SW(RX_VK_OWN_IMAGE_KPX, kill, int, "256 (PS5)", "PS5: the size, in thousands of pixels, from which an image that is not a sampled texture's has memory of its own from the start, given back to the console the moment the image goes. =0: only once memory is short, as before.")
 SW(RX_VK_PACE, player, bool, "the Frame pacing row", "Turns frame pacing on or off for one run, over the Frame pacing row.")
 SW(RX_VK_PART_FIRST, tune, int, "32 draws and dispatches", "The fewest draws and dispatches before a submission's first part ends, at the next place the game has ended its render pass (0: as RX_VK_PART_MIN).")
 SW(RX_VK_PART_MAX, tune, int, "512 draws and dispatches", "The most draws and dispatches in a submission's part: it ends there even inside a render pass.")

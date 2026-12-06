@@ -22,6 +22,7 @@
 #endif
 #include "vram_compact.h"
 #include "memory_priority.h"
+#include "own_image.h"
 #include "target_pool.h"
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the destructions and the invalidate below)
 
@@ -297,9 +298,17 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
     // moment the image does. In Hyrule Field 466 MB was free inside the blocks (640 MB of them for 382 MB of images, 416 for
     // 208 MB of render targets) while the game's next page found none; smaller images stay in the blocks, a memory object
     // each would be thousands)
-    if (!dedicated && (uint64_t)ci.extent.width * ci.extent.height * ci.extent.depth * ci.arrayLayers >= (256u << 10) &&
-        hos_ps5_direct_room() < ps5_tex_reserve())
-        dedicated = true;
+    const uint64_t pixels = (uint64_t)ci.extent.width * ci.extent.height * ci.extent.depth * ci.arrayLayers;
+    // (RX_VK_OWN_IMAGE_KPX=<thousands of pixels>: an image that large that is not a sampled texture's (a render target, an
+    // upscaler's or frame generation's image) has memory of its own from the start, not only once memory is short. Those
+    // made while memory was plenty sat in blocks, and what the game let go of them later (a smaller Render resolution, the
+    // next area's targets) stayed in the blocks: in Castle Town 736 MB of render target blocks held 322 MB of images after
+    // the 3D went from 67 % to 33 % in play, and the console had 59 MiB more, where a start at 33 % has 570. On from 256
+    // thousand pixels: own_image.h has the rule and what it measured, about 190 MiB more free for 0.7 fps. =0: as it was)
+    static const uint64_t own_pixels =
+        own_image::pixels_from(getenv("RX_VK_OWN_IMAGE_KPX") ? atoi(getenv("RX_VK_OWN_IMAGE_KPX")) : own_image::kDefaultKpx);
+    const bool short_now = !dedicated && pixels >= own_image::kShortPixels && hos_ps5_direct_room() < ps5_tex_reserve();
+    if (!dedicated && own_image::wanted(pixels, textures, short_now, own_pixels)) dedicated = true;
 #endif
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
