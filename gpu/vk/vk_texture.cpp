@@ -74,6 +74,10 @@
 #include "wrote_regions.h"
 #include "keep_rendered.h"
 #include "guest_holes.h"
+#ifdef __PROSPERO__
+extern "C" int hos_ps5_unit_backed(uintptr_t addr);              // (host/ps5/win32_ps5.c: the unit holds memory)
+extern "C" int hos_ps5_in_window(uintptr_t lo, uintptr_t hi);    // (the range is in the window backed at first touch)
+#endif
 #include "target_overlap.h"
 #include "target_pool.h"
 #include "page_marks.h"   // (vw_ever: invalidate_quick)
@@ -2367,6 +2371,20 @@ bool upload_all_zero(Texture& tex, uint64_t total, const Ranges* dirty, bool wid
         const uint64_t window = host->guest_size();
         const bool in_window = base && p >= base && (uint64_t)(p - base) <= window && total <= window - (uint64_t)(p - base);
         holes_used = memfd >= 0 && in_window && guest_holes::fd_data_extents(memfd, (uint64_t)(p - base), total, scan);
+        if (!holes_used) scan.assign(1, {0, total});
+    }
+#elif defined(__PROSPERO__)
+    {   // (PS5: a 64 KiB unit of the guest window nothing touched has no memory, and is backed at its first touch
+        // (host/ps5/win32_ps5.c). This read was that touch: the shadow map's 288 MB, never written, became the game's
+        // memory at every load, on a console whose direct memory is one pool for the game, the GPU and the heap)
+        const uint64_t a = (uint64_t)(uintptr_t)p;
+        if (hos_ps5_in_window((uintptr_t)a, (uintptr_t)(a + total))) {
+            const auto backed = [](uint64_t at) { return hos_ps5_unit_backed((uintptr_t)at) != 0; };
+            holes_used = guest_holes::data_extents(
+                [&](uint64_t pos, bool data) { return guest_holes::unit_seek(backed, a, total, 0x10000, pos, data); }, 0, total,
+                scan);
+            if (!holes_used) scan.clear();
+        }
         if (!holes_used) scan.assign(1, {0, total});
     }
 #else

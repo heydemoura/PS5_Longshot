@@ -346,6 +346,9 @@ int hos_ps5_unit_backed(uintptr_t addr) {
     return __atomic_load_n(&unit_state[(addr - HOS_PS5_GUEST_LO) / UNIT], __ATOMIC_ACQUIRE) == U_COMMITTED;
 }
 
+/* Whether [lo, hi) lies in the window whose units are backed at their first touch (what hos_ps5_unit_backed answers for) */
+int hos_ps5_in_window(uintptr_t lo, uintptr_t hi) { return window_reserved && hi > lo && in_window(lo, hi); }
+
 /* Guest pages backed now, whatever their size (the lazy rule above is for the runtime's own commits) */
 int hos_ps5_commit_now(void *addr, size_t size) {
     const uintptr_t a = (uintptr_t)addr;

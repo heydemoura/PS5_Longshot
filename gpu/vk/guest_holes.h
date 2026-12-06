@@ -45,6 +45,16 @@ bool data_extents(Seek&& seek, uint64_t off, uint64_t len, Extents& out, size_t 
     return true;
 }
 
+/// (PS5) The seek of data_extents over a window whose memory is given a unit at a time, at the unit's first touch
+/// (host/ps5/win32_ps5.c): backed(address) says whether the unit at that address holds memory. base is the address of the
+/// range's start, which need not be a unit's; pos and the result are offsets into the range, as data_extents asks
+template <class Backed>
+constexpr int64_t unit_seek(Backed&& backed, uint64_t base, uint64_t len, uint64_t unit, uint64_t pos, bool data) {
+    for (uint64_t at = pos; at < len; at = ((base + at) | (unit - 1)) + 1 - base)
+        if (backed(base + at) == data) return (int64_t)at;
+    return data ? kNoData : (int64_t)len;
+}
+
 /// Thread t of n's part of the extents' bytes, taken end to end: bytes t * per .. (t + 1) * per of the data, per the ceiling
 /// of the data over n rounded up to a page. The n parts cover all of it once, however it lies in the range: split by the
 /// range instead, data at one end (the shadow map's 16 MB of its 288) was one thread's to read while the others found none.
