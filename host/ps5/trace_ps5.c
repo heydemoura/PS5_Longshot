@@ -3,7 +3,7 @@
 
      - the start;
      - no picture for 2 s, and the pictures again (a hang of the GPU or of the game, a long load, the home screen);
-     - the memory floor closing the title, an exit the title asked for (host/ps5/win32_ps5.c);
+     - the memory floor closing the title, a fatal error, an exit the title asked for (host/ps5/win32_ps5.c);
      - a crash's signal, the address it faulted on and where the program was.
 
    The signal handler only writes its line: it is installed to run once (SA_RESETHAND), so when it returns the instruction

@@ -11,7 +11,7 @@ nothing. The rest is read in the sources:
 - a line is opened, written with O_SYNC and closed, so a crash loses none;
 - the crash handler runs once (SA_RESETHAND) and neither exits nor raises: the console's own crash report is still made;
   it calls nothing but its own writers, open, write and close;
-- the memory floor and an exit asked for each leave a line; the trace starts with the floor off too;
+- the memory floor, a fatal error and an exit asked for each leave a line; the trace starts with the floor off too;
 - HOS_PS5_TRACE=0 turns the file, the handler and the thread off.
 
 python -I -B tests/test_ps5_trace.py [--cc clang]
@@ -172,6 +172,7 @@ def main():
         ('getenv("HOS_PS5_TRACE")' in trace, "the trace has no switch"),
         ('hos_ps5_trace("memory floor:' in floor and floor.index('hos_ps5_trace("memory floor:') < floor.index("hos_ps5_exit(3);"),
          "the memory floor closes the title with no line in the trace"),
+        ('hos_ps5_trace("fatal: %s' in win32, "a fatal error leaves no line in the trace"),
         ('hos_ps5_trace("exit %d' in block(win32, "void hos_ps5_exit(int code) {"), "an exit asked for leaves no line in the trace"),
         (floor_start.index("hos_ps5_trace_start();") < floor_start.index("if (!floor_bytes()) {"), "with the floor off the trace does not start"),
         ("__atomic_store_n(&hos_vi_presents, presents, __ATOMIC_RELAXED);" in block(vi, "static void scan_dt(long long presents) {")

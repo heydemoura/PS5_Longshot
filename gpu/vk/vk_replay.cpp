@@ -2422,6 +2422,9 @@ void early_split(VkCommandBuffer& cmd) {
 /// line and the process ended with a crash's exit code (dlssg_shutdown, the window's close, takes locks and waits: not
 /// for a fatal end, from any thread). The detach also ran this DLL's atexit, the performance summary's last
 /// (perf_report.cpp at_exit): written here first
+#ifdef __PROSPERO__
+extern "C" void hos_ps5_fatal_note(const char* why);
+#endif
 [[noreturn]] void replay_fatal(const char* why) {
     // The host's crash/freeze records read this prefix (host/hos_report_prefixes.h); keep it stable.
     logf("vk: FATAL: %s", why);
@@ -2433,6 +2436,9 @@ void early_split(VkCommandBuffer& cmd) {
         perf_report_final(-1);
         TerminateProcess(GetCurrentProcess(), 3);
     }
+#endif
+#ifdef __PROSPERO__
+    hos_ps5_fatal_note(why);   // (PS5: standard error is a pipe the exit outruns; the reason and the memory left, to klog)
 #endif
     std::_Exit(3);
 }
@@ -5609,6 +5615,34 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                 }
             }
         }
+        {   // (diagnostics) RX_VK_MEMDUMP=<gpu address>:<bytes>[,...] (hex) with RX_VK_MEMDUMP_AT=<present>[:<how many>]: those
+            // ranges of the game's memory as it holds them at those presents, written to RX_VK_SHOTS as
+            // mem_<present>_<address>.bin: the buffers of OoT's two culling sets, to be compared off the console
+            static const char* e = getenv("RX_VK_MEMDUMP");
+            static const char* at = getenv("RX_VK_MEMDUMP_AT");
+            if (e && at && shots) {
+                static const int64_t from = atoll(at), count = strchr(at, ':') ? atoll(strchr(at, ':') + 1) : 1;
+                if (presents >= from && presents < from + count) {
+                    int files = 0;
+                    uint64_t bytes = 0;
+                    for (const char* q = e; *q;) {
+                        char* end;
+                        const uint64_t a = strtoull(q, &end, 16);
+                        if (end == q || *end != ':') break;
+                        q = end + 1;
+                        const uint64_t n = std::min<uint64_t>(strtoull(q, &end, 16), 8ull << 20);
+                        q = *end ? end + 1 : end;
+                        std::vector<uint8_t> buf((size_t)n);
+                        const bool ok = host->gpu_read(a, buf.data(), n);
+                        char path[512];
+                        snprintf(path, sizeof path, "%s/mem_%lld_%llx%s.bin", shots, (long long)presents, (unsigned long long)a, ok ? "" : "_unreadable");
+                        if (FILE* f = fopen(path, "wb")) fwrite(buf.data(), 1, buf.size(), f), fclose(f), files++, bytes += n;
+                    }
+                    logf("vk: memory dump at present %lld (texture frame %llu): %d ranges, %llu bytes", (long long)presents,
+                         (unsigned long long)texture_frame_no(), files, (unsigned long long)bytes);
+                }
+            }
+        }
         {   // (PS5_Hookshot, diagnostics) RX_VK_POKE=<gpu address>[,...] (hex): at each present the GPU writes the present's number
             // at each of those addresses (a fill of 4 bytes in the frame's last recording): with RX_VK_PEEK on the same addresses,
             // whether what the GPU writes into the game's memory there arrives
@@ -5685,11 +5719,13 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                 if (fx_img) full_barrier(r.cmd), blit_crop(r.cmd, fx_img, kShotW, kShotH, nullptr, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 else blit_crop(r.cmd, src, sw, sh, crop, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShotW, kShotH);
                 // (the menu over the shot: headless, and (longshot) the PS5, whose capture tools see only the shell, for screenshots of
-                // the menu in test runs. A window draws it again over the present: its own pass, recorded after this one)
+                // the menu in test runs. RX_VK_SHOT_MENU=2: with a window too, where the menu is ticked as ever and drawn once
+                // more into the shot)
 #ifdef __PROSPERO__
                 if (shot_menu) menu_record_image(r.cmd, shot_image, shot_view, kShotW, kShotH);
 #else
-                if (shot_menu && dev.offscreen) menu_record_image(r.cmd, shot_image, shot_view, kShotW, kShotH);
+                static const bool shot_menu_window = getenv("RX_VK_SHOT_MENU") && atoi(getenv("RX_VK_SHOT_MENU")) == 2;
+                if (shot_menu && (dev.offscreen || shot_menu_window)) menu_record_image(r.cmd, shot_image, shot_view, kShotW, kShotH);
 #endif
                 image_barrier(r.cmd, shot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                 const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kShotW, kShotH, 1}};

@@ -1314,6 +1314,12 @@ static void *memory_floor_watch(void *unused) {
                     (unsigned long long)(floor >> 20), (unsigned long long)(sceKernelGetDirectMemorySize() >> 20),
                     (unsigned long long)(committed_bytes >> 20), (unsigned long long)(heap.mapped_bytes >> 20),
                     (unsigned long long)(__atomic_load_n(&radv_ps5_allocated_bytes, __ATOMIC_RELAXED) >> 20));
+            /* (ours: the reason straight to klog too, as a fatal error's. At the first trial on the console the exit outran
+               standard error's pipe: the title closed and the log had no line saying why. No wait here: the floor is the
+               last of the memory, and a burst takes it in a few frames) */
+            hos_ps5_klog_now("[Longshot] memory floor: %llu MiB of direct memory free (largest piece %llu MiB, %llu pieces), "
+                             "under the floor of %llu MiB: the title closes itself", (unsigned long long)(room >> 20),
+                             (unsigned long long)(largest >> 20), (unsigned long long)pieces, (unsigned long long)(floor >> 20));
             hos_ps5_trace("memory floor: %llu MiB of direct memory free (largest piece %llu MiB, %llu pieces), under the floor "
                           "of %llu MiB: the title closes itself (guest pages %llu MiB, heap %llu MiB, the driver's buffers %llu MiB)",
                           (unsigned long long)(room >> 20), (unsigned long long)(largest >> 20), (unsigned long long)pieces,
@@ -1355,6 +1361,31 @@ void hos_ps5_memory_floor_start(void) {
             (unsigned long long)(floor_bytes() >> 20));
     pthread_t t;
     if (pthread_create(&t, NULL, memory_floor_watch, NULL) == 0) pthread_detach(t);
+}
+
+/* The process is about to end on a fatal error: the reason and what memory is left go straight to klog, then standard
+ * error's pipe is given time to reach it (the driver's own line about a refused submission is written there, and the
+ * exit outran it: the session of 15/11 ended on VK_ERROR_DEVICE_LOST with neither line in the log) */
+void hos_ps5_fatal_note(const char *why) {
+    int64_t at = 0;
+    size_t largest = 0;
+    sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), 0x10000, &at, &largest);
+    uint64_t pieces = 0;
+    const uint64_t room = direct_room_now(&pieces), total = sceKernelGetDirectMemorySize();
+    struct ps5_heap_stats heap = {0};
+    ps5_heap_stats(&heap);
+    extern uint64_t radv_ps5_allocated_bytes;
+    hos_ps5_klog_now("[Longshot] FATAL: %s", why ? why : "(no reason given)");
+    hos_ps5_trace("fatal: %s (%llu MiB of direct memory free in %llu pieces, the largest %llu MiB)", why ? why : "(no reason given)",
+                  (unsigned long long)(room >> 20), (unsigned long long)pieces, (unsigned long long)(largest >> 20));
+    hos_ps5_klog_now("[Longshot] FATAL: direct memory %llu MiB taken, %llu free in %llu pieces, largest free piece %llu MiB; "
+                     "the driver's buffers %llu MiB; heap %llu MiB mapped in %u segments",
+                     (unsigned long long)((total - room) >> 20), (unsigned long long)(room >> 20), (unsigned long long)pieces,
+                     (unsigned long long)(largest >> 20),
+                     (unsigned long long)(__atomic_load_n(&radv_ps5_allocated_bytes, __ATOMIC_RELAXED) >> 20),
+                     (unsigned long long)(heap.mapped_bytes >> 20), heap.segments);
+    fflush(stderr);
+    sceKernelUsleep(400000);
 }
 
 /* HOS_PS5_ZERO_SCAN=1: how much of the game's backed memory holds nothing but zeros, by 64 KiB unit (pages it never wrote, or
@@ -1469,4 +1500,3 @@ void hos_ps5_cpu_meter(void) {
     pthread_t t;
     if (pthread_create(&t, NULL, cpu_meter, NULL) == 0) pthread_detach(t);
 }
-
