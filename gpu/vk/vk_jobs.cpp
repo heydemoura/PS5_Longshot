@@ -10,6 +10,9 @@
 #include <vector>
 
 #include "vk_jobs.h"
+#ifdef __PROSPERO__
+#include "jobs_gov.h"   // (the workers at once, by the free memory)
+#endif
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
@@ -18,6 +21,10 @@
 #include "vk_draw.h"   // (ub_thread_off)
 
 namespace mkwvk {
+#ifdef __PROSPERO__
+extern "C" uint64_t hos_ps5_direct_room(void);   // (host/ps5/win32_ps5.c: the title's free direct memory in all)
+uint64_t ps5_tex_reserve();                      // (vk_texture.cpp: what is kept free for the game)
+#endif
 namespace {
 
 std::mutex mu;
@@ -29,6 +36,31 @@ struct Entry {
 std::deque<Entry> queue;
 std::atomic<int> pending{0};
 bool started = false;
+#ifdef __PROSPERO__
+// (PS5) The workers that may run a job at once (jobs_gov.h), by the free direct memory, asked at most four times a second.
+// Under mu. governed: RX_VK_JOB_WORKERS was not set, which fixes the number as before. RX_VK_JOB_ROOM_MB=<n>: the line in
+// MiB in place of the textures' reserve, for a test
+bool governed = false;
+int allowed = 2, running = 0;
+int allowed_now() {
+    if (!governed) return 1 << 20;
+    static std::chrono::steady_clock::time_point asked{};
+    const auto t = std::chrono::steady_clock::now();
+    if (t - asked < std::chrono::milliseconds(250)) return allowed;
+    asked = t;
+    static const uint64_t line = getenv("RX_VK_JOB_ROOM_MB") ? (uint64_t)atoll(getenv("RX_VK_JOB_ROOM_MB")) << 20 : ps5_tex_reserve();
+    const uint64_t room = hos_ps5_direct_room();
+    const int n = jobs_gov::next(allowed, room, line);
+    if (n != allowed) {
+        static int told = 0;
+        if (told++ < 200)
+            logf("vk: background workers: %d at once, were %d (%llu MiB of direct memory free)", n, allowed,
+                 (unsigned long long)(room >> 20));
+        allowed = n;
+    }
+    return allowed;
+}
+#endif
 
 // (a job that throws: an exception escaping a worker ends the game at once (KERNELBASE's RaiseException with no handler).
 // Resource jobs publish failure before the exception is logged, so their waiters finish.)
@@ -69,7 +101,12 @@ void worker() {
         std::function<void()> fn;
         {
             std::unique_lock lk(mu);
+#ifdef __PROSPERO__   // (as many at once as the memory left allows: allowed_now. One that may not run sleeps until a job ends)
+            work_cv.wait(lk, [] { return !queue.empty() && running < allowed_now(); });
+            running++;
+#else
             work_cv.wait(lk, [] { return !queue.empty(); });
+#endif
             fn = std::move(queue.front().fn);
             queue.pop_front();
         }
@@ -78,15 +115,24 @@ void worker() {
 #endif
         run_guarded(fn);
         pending--;
+#ifdef __PROSPERO__
+        {
+            std::lock_guard lk(mu);
+            running--;
+            if (!queue.empty()) work_cv.notify_one();   // (one held back by the number allowed: its turn)
+        }
+#endif
         jobs_notify();
     }
 }
 
 void start() {
 #ifdef __PROSPERO__
-    // (PS5: two. Each translation in flight holds its own working memory, and four at once took the heap from 1.1 to 1.7 GB as
-    // an area's shaders came in, when the game's own memory peaks too: the title's 13.2 GB ran out. RX_VK_JOB_WORKERS=<n>: other)
-    const unsigned n = getenv("RX_VK_JOB_WORKERS") ? (unsigned)std::clamp(atoi(getenv("RX_VK_JOB_WORKERS")), 1, 8) : 2u;
+    // (PS5: up to four, as many at once as the free memory allows: jobs_gov.h. Each translation in flight holds its own
+    // working memory, and four at once, whatever the memory left, took the heap from 1.1 to 1.7 GB as an area's shaders
+    // came in, when the game's own memory peaks too: the title's 13.2 GB ran out. RX_VK_JOB_WORKERS=<n>: n, fixed, as before)
+    governed = !getenv("RX_VK_JOB_WORKERS");
+    const unsigned n = governed ? (unsigned)jobs_gov::kMost : (unsigned)std::clamp(atoi(getenv("RX_VK_JOB_WORKERS")), 1, 8);
 #else
     // (longshot: with 16 hardware threads or more, 6 workers, else a third of them, 2 to 4; RX_VK_WORKERS=<n>: n, 1 to 16.
     // device_policy.h workers: the rule and the switch, read as the device is made, before any job)
@@ -94,6 +140,12 @@ void start() {
 #endif
     for (unsigned i = 0; i < n; i++) std::thread(worker).detach();
     started = true;
+#ifdef __PROSPERO__
+    if (governed) {
+        logf("vk: %u background workers (shader translation, pipelines), as many at once as the free memory allows", n);
+        return;
+    }
+#endif
     logf("vk: %u background workers (shader translation, pipelines)", n);
 }
 

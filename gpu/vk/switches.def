@@ -519,6 +519,7 @@ SW(RX_VK_IMPORT_SPAN_MB, tune, int, "64 MB", "Up to this size an import also tak
 SW(RX_VK_INDEX_REBASE, kill, bool, "on: an indexed draw's index buffer bound at its buffer's start, its place given as the first index", "=0 binds each draw's index buffer at the draw's own offset, a bind for nearly every draw.")
 SW(RX_VK_INVALIDATE_QUICK, kill, bool, "on: an invalidate with nothing in its range to wait for keeps the calling thread's virtual core", "=0 gives the core up at every invalidate, as before.")
 SW(RX_VK_IR, diag, string, "unset: nothing written", "Program key prefixes whose stages' Eden IR and SPIR-V are written to the working folder, plus compute info lines.")
+SW(RX_VK_JOB_ROOM_MB, tune, int, "PS5: the textures' reserve (HOS_PS5_TEX_RESERVE_MB, 1024)", "PS5: the free direct memory, in MiB, under which one background worker runs at a time; under twice it, two; above, four.")
 SW(RX_VK_KEEP_FINALIZED_MB, tune, int, "128 MB", "Sets how many MB of small finalized GPU-drawn textures are kept from eviction; 0 evicts them as before.")
 SW(RX_VK_KEEP_MODULES, hw, bool, "Linux: modules kept above 20 GB of RAM with no shortfall, dropped otherwise", "Keeps the shader modules after the precompile whatever the RAM rule says.")
 SW(RX_VK_KEEP_RETIRED, hw, bool, "retired imports freed after a wait on Windows AMD/Intel, at once on Linux and Windows NVIDIA", "1 keeps retired pools' imports for the session, 0 gives them back as soon as the GPU is past them, on every OS and vendor.")
